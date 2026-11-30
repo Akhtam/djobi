@@ -83,7 +83,7 @@ describe('createRunView', () => {
     const { view, write } = await started();
     view.beginCommand('fill');
 
-    view.edit(withAnswer('Edited.'));
+    view.edit(run.runId, withAnswer('Edited.'));
     write({ ...run, ...withAnswer('Edited.') }, 'edit');
 
     expect(view.snapshot().pending).toBe('filling');
@@ -92,11 +92,40 @@ describe('createRunView', () => {
   it('keeps a newer keystroke when an older one echoes back', async () => {
     const { view, write } = await started();
 
-    view.edit(withAnswer('A'));
-    view.edit(withAnswer('AB'));
+    view.edit(run.runId, withAnswer('A'));
+    view.edit(run.runId, withAnswer('AB'));
     write({ ...run, ...withAnswer('A') }, 'edit');
 
     expect(view.snapshot().run?.answers[0]?.answer).toBe('AB');
+  });
+
+  it('ignores an edit aimed at a run it no longer holds', async () => {
+    // An Ask thread's answer belongs to the run it was seeded from, which a Re-analyze can replace
+    // while the thread is open: that answer must not land on the new run.
+    const { view, updates } = await started();
+
+    view.edit('a-replaced-run', withAnswer('Meant for another run.'));
+
+    expect(view.snapshot().run).toEqual(run);
+    expect(updates).toHaveLength(0);
+  });
+
+  it('forgets an unechoed edit when a re-read finds the run replaced', async () => {
+    // The re-read after a refusal can be the first the view hears of a new run. The old run's
+    // unechoed edit must go then, or the new run's later progress is overlaid with local fields.
+    const { view, write, updates, setStored } = await started();
+    view.edit(run.runId, withAnswer('A'));
+
+    const replaced = { ...run, runId: 'run-2', ...withAnswer('First draft.') };
+    setStored(replaced);
+    view.edit(run.runId, withAnswer('AB'));
+    updates[1]!.answer({ applied: false, delivered: true });
+    await settle();
+    expect(view.snapshot().run?.runId).toBe('run-2');
+
+    write({ ...replaced, ...withAnswer('Second draft.') }, 'progress');
+
+    expect(view.snapshot().run?.answers[0]?.answer).toBe('Second draft.');
   });
 
   it("ignores a superseded attempt's delivery failure", async () => {
@@ -117,7 +146,7 @@ describe('createRunView', () => {
   it('re-reads the stored run when the store refuses an edit', async () => {
     const { view, updates } = await started();
 
-    view.edit(withAnswer('Refused.'));
+    view.edit(run.runId, withAnswer('Refused.'));
     updates[0]!.answer({ applied: false, delivered: true });
     await settle();
 
@@ -127,7 +156,7 @@ describe('createRunView', () => {
   it('keeps an edit nothing answered', async () => {
     const { view, updates } = await started();
 
-    view.edit(withAnswer('Typed.'));
+    view.edit(run.runId, withAnswer('Typed.'));
     updates[0]!.answer({ applied: false, delivered: false });
     await settle();
 

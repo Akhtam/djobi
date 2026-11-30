@@ -60,10 +60,11 @@ export interface RunView {
    */
   beginCommand: (step: RunStep) => () => void;
   /**
-   * Applies edits locally at once and sends them. If the store refuses (e.g. mid-save), the edit is
-   * dropped and the run re-read; if nothing answered, it's kept and the next keystroke resends.
+   * Applies edits to run `runId` locally at once and sends them; ignored unless that is the run
+   * this view holds. If the store refuses (e.g. mid-save), the edit is dropped and the run re-read;
+   * if nothing answered, it's kept and the next keystroke resends.
    */
-  edit: (edits: RunEdits) => void;
+  edit: (runId: string, edits: RunEdits) => void;
 }
 
 const EMPTY: RunViewSnapshot = { run: null, pending: null, dispatch: null };
@@ -74,7 +75,7 @@ const EMPTY: RunViewSnapshot = { run: null, pending: null, dispatch: null };
  *
  * The background owns every persisted mutation and all progress; this view owns only optimistic
  * edits and status, and never writes storage. Plain TypeScript so it's testable without React;
- * `usePipelineRun.ts` makes one per tab and scope.
+ * `useActiveRun.ts` makes one per job scope.
  */
 export function createRunView(tabId: number, ports: RunViewPorts = chromeRunViewPorts): RunView {
   let state = EMPTY;
@@ -109,8 +110,18 @@ export function createRunView(tabId: number, ports: RunViewPorts = chromeRunView
     return incoming;
   }
 
+  /**
+   * Drops pending edits when `incoming` is not the run they were made on: an edit's echo carries
+   * its own run, so none can ever arrive, and a dead entry would lay stale fields over every later
+   * write to the new run.
+   */
+  function forgetEditsForOtherRun(incoming: PipelineRunState | null) {
+    if (incoming?.runId !== state.run?.runId) pendingEdits = [];
+  }
+
   function onStoreChange({ current: incoming, progressMoved, pageStateMoved }: PipelineRunChange) {
     ++revision;
+    forgetEditsForOtherRun(incoming);
     const incomingEdits = incoming ? JSON.stringify(panelEditsOf(incoming)) : null;
     // The oldest send this echo could be answering. Oldest rather than any, because an undo can
     // repeat an earlier value verbatim and the queue drains in the order it was filled.
@@ -139,6 +150,7 @@ export function createRunView(tabId: number, ports: RunViewPorts = chromeRunView
     void ports.read(tabId).then((stored) => {
       // A newer store event, or a stop, must not let this older snapshot replace live state.
       if (readRevision !== revision) return;
+      forgetEditsForOtherRun(stored);
       lastSyncedEdits = stored ? JSON.stringify(panelEditsOf(stored)) : null;
       set({ run: reconcile(stored, pendingEdits.length > 0) });
     });
@@ -181,9 +193,9 @@ export function createRunView(tabId: number, ports: RunViewPorts = chromeRunView
       };
     },
 
-    edit(edits) {
+    edit(runId, edits) {
       const run = state.run;
-      if (!run) return;
+      if (!run || run.runId !== runId) return;
 
       const merged = { ...run, ...edits };
       set({ run: merged });
