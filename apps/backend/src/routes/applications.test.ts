@@ -152,10 +152,8 @@ describe('GET /applications/:id', () => {
   });
 
   /**
-   * The route-level half of `docs/multi-tenant-auth.md`'s "another user's row is a 404, never a
-   * 403" rule — `applicationStore.contract.test.ts`'s `user scoping` block already covers the store
-   * itself; this is what proves the route actually threads the authenticated caller's id through
-   * rather than some other value that would defeat that guarantee.
+   * Another user's row is a 404, never a 403. The store contract covers the store; this proves the
+   * route passes the authenticated caller's id through.
    */
   it('answers 404, not the row, for an id that belongs to a different user', async () => {
     const { app } = createTestApp({
@@ -239,11 +237,8 @@ describe('POST /applications', () => {
   });
 
   /**
-   * The optimization the `Written` row exists for, stated as behaviour rather than as a comment: a
-   * full-row write answers from what the write returned, so it costs one store call and not two.
-   * Against a cloud database that second call was a second network round trip; a `byId` here would
-   * put it back without anything visible changing in the response, which is exactly why it is
-   * asserted.
+   * A full-row write answers from what the write returned. A follow-up `byId` would give the same
+   * response at the cost of a second database round trip, so nothing but this test would notice it.
    */
   it('answers a full-row write without reading the row back', async () => {
     const store = inMemoryApplicationStore();

@@ -253,9 +253,7 @@ describe('tabStore', () => {
       });
 
       it('leaves a recorded run alone when the edit reproduces what is already stored', async () => {
-        // A no-op resend — an undo, or a duplicate send — must not demote a `saved` run for no
-        // real change: the panel used to send `status: 'filled'` unconditionally on every edit,
-        // which did exactly that.
+        // A no-op resend (an undo, or a duplicate send) must not demote a `saved` run.
         stubChrome();
         await setPipelineRun(1, { ...run, status: 'saved' });
 

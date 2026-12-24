@@ -151,9 +151,9 @@ describe('reviewOf', () => {
   });
 
   it('follows the status it is given, so the pill agrees with the tab it describes', () => {
-    // The reconciled status — optimistic while one stands, a delivery failure ahead of that. The
-    // pill used to derive itself from the stored run instead, so for the whole gap between a click
-    // and the background's own write it said "Ready to fill" over a body that said "Filling…".
+    // The reconciled status: optimistic while one stands, with a delivery failure ahead of it. Read
+    // from the stored run alone, the pill would say "Ready to fill" over a body that says
+    // "Filling…".
     const stored = run({ status: 'review' });
 
     expect(reviewOf(stored, 'filling', null).pill).toEqual({ label: 'Filling…', tone: 'busy' });
@@ -200,8 +200,7 @@ describe('reviewOf', () => {
   });
 
   it('raises no duplicate notice without the application it is about', () => {
-    // The panel used to guard this by hand as `status === 'duplicate' && duplicateOf`. A notice
-    // that cannot exist without its payload makes the second half of that guard structural.
+    // The duplicate notice cannot exist without its payload.
     expect(reviewStored(run({ status: 'duplicate', duplicateOf: null })).notices).toEqual([]);
   });
 

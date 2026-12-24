@@ -28,10 +28,8 @@ describe('useProfileDraft', () => {
 });
 
 /**
- * The save protocol both editors used to hand-roll identically — capture a revision, normalize,
- * persist, discard a superseded response, load what came back. It lives here so the ordering is
- * the module's to get right rather than each caller's, and so the staleness invariant is asserted
- * once instead of once per form.
+ * The save protocol: capture a revision, normalize, persist, discard a superseded response, load
+ * what came back.
  */
 describe('useProfileDraft save', () => {
   /** A draft whose one story has no id — enough to prove normalization ran before persisting. */

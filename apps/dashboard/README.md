@@ -3,7 +3,7 @@
 A public web app for signing up, editing your Profile, and browsing and tracking past Applications.
 Separate from the extension: it needs no `chrome.*` API, so it stays out of the MV3 bundle and gets
 plain Vite HMR. Authenticated by Better Auth (email/password) against the same backend the
-extension uses — see `docs/multi-tenant-auth.md`.
+extension uses.
 
 ```sh
 pnpm dev:backend     # required — the dashboard has no data of its own

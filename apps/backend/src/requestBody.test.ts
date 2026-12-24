@@ -79,11 +79,8 @@ describe('request body validation', () => {
 });
 
 /**
- * `queryParams`/`pathParams` on a throwaway app rather than a real route: every schema this backend
- * actually registers them with (`routes/applications.ts`) is deliberately permissive enough that no
- * real request can fail it — the point there is stating a route's shape, not rejecting anything
- * new. These prove the mechanism itself — reject-before-handler, expose after — with a schema
- * strict enough to exercise both paths.
+ * Tested on a throwaway app because the schemas the real routes register are too permissive for any
+ * request to fail them.
  */
 describe('queryParams', () => {
   const app = new Hono();

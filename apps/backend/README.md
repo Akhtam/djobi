@@ -4,8 +4,7 @@ The Hono server behind djobi: extracts Job Info from a Job Description, tailors 
 refines application answers, extracts a draft Profile from a resume PDF, renders the resume PDF,
 authenticates both clients (Better Auth), and persists users, Profiles and Applications. Runs on
 `127.0.0.1:5391`. Needs an OpenRouter key and any Postgres (local, Docker or cloud — see
-`docs/adr/0002-postgres-driver-for-local-dev.md`); Google is optional, for Google sign-in. Auth design:
-`docs/multi-tenant-auth.md`. Domain terms: root `CONTEXT.md`.
+`docs/adr/0002-postgres-driver-for-local-dev.md`); Google is optional, for Google sign-in. Domain terms: root `CONTEXT.md`.
 
 ## Backend request path
 

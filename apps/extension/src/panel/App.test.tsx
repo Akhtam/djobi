@@ -88,9 +88,8 @@ describe('panel App', () => {
 
     render(<App client={panelClient()} />);
 
-    // A 401 that survives `withSessionRecovery`'s own adopt-and-retry means there is genuinely
-    // nothing to sign in with here — not the backend being unreachable, which is a different
-    // failure with a different fix and used to get the same generic copy regardless.
+    // A 401 that survives `withSessionRecovery`'s adopt-and-retry means there is nothing to sign in
+    // with, which needs different advice from an unreachable backend.
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/not signed in/i);
     expect(alert).not.toHaveTextContent(/backend/i);
@@ -125,8 +124,8 @@ describe('panel App', () => {
   });
 
   /**
-   * Extracting a posting on the Log tab is a model call. Unmounting the tab on a switch threw the
-   * result away, so glancing at the run in progress cost the candidate a re-paste and a re-extract.
+   * Extracting a posting on the Log tab is a model call, so switching tabs must not throw the
+   * result away.
    */
 
   it('keeps what was typed on the Log tab across a switch to Autofill and back', async () => {
@@ -232,10 +231,8 @@ describe('panel App', () => {
   });
 
   it('moves the header pill with the tab it describes, from the click rather than from the store', async () => {
-    // The pill, the tab body and the footer are three readings of one run, and they used to be
-    // derived from two different things: the pill from the stored run, the body and footer from the
-    // reconciled status. So for the whole gap between a click and the background's own write the
-    // header said "Ready to fill" over a body that said "Filling…".
+    // The pill, the tab body and the footer must all read the reconciled status. The stored run
+    // lags a click until the background writes.
     const { resolveFill } = await stubChrome({
       tabUrl: 'https://jobs.lever.co/acme/1/apply',
       profile,

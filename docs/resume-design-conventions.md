@@ -1,51 +1,13 @@
-# Resume design conventions — research for `renderResume.ts`
+# Resume design conventions — sources for `renderResume.ts`
 
-> **Status: implemented (updated 2026-09-04).** The typography recommendations below were
-> mostly applied to `apps/backend/src/pdf/renderResume.ts`, which also gained a one-page fitting
-> ladder built on the sourced ranges. PDF preflight later added A4/Letter selection, embedded Noto
-> Sans for Unicode text, and made the literal `Role: ` prefix a profile preference that defaults on.
-> This doc
-> is kept as the **record of where the numbers came from** — every "current state" note and the
-> summary comparison describe the code _before_ that pass, not today's. Read it as research history,
-> not as a to-do list.
->
-> **The rendering library changed on 2026-09-04**, from `@react-pdf/renderer` to `@libpdf/core`, so
-> that the renderer can run in a Cloudflare Worker (react-pdf reads font files off disk and its Yoga
-> layout engine instantiates WebAssembly at runtime — a Worker permits neither). **Every number in
-> this doc survived that change unaltered**; they are typographic decisions, not library settings.
-> What changed is how they are applied: what was a `StyleSheet` of flexbox rules is now explicit
-> cursor arithmetic in `ResumeLayout`. The two renderer-specific claims below — that text extracts
-> as text rather than vector paths, and that `letterSpacing` does not corrupt the text stream — were
-> **re-verified against the new renderer** and still hold; each now has a test pinning it.
+Where the typography numbers in `apps/backend/src/pdf/renderResume.ts` come from, and which popular
+résumé rules have no source. The code holds the current values; this explains the ranges they must stay
+in. The research measured Helvetica, while the renderer embeds the wider Noto Sans.
 
-## Why this doc exists
+"Fetched" means the wording was read at the cited URL. **Folklore** means only listicles or marketing
+pages could be found.
 
-When this research was written, `apps/backend/src/pdf/renderResume.tsx:5-21` held a
-`StyleSheet.create` block whose values (`padding: 32`, `fontSize: 10`, no explicit `lineHeight`,
-`borderBottom: 1` under section titles, `fontSize: 18` name) had been chosen by eye, not against any
-source. The implementation has since changed. This doc collects what **primary sources** — ATS
-vendor help centres, typographic references, and university career-centre style guides — said so
-the resulting numbers can be defended or changed deliberately.
-
-Constraints the recommendations must respect, from
-[react-pdf.org/styling](https://react-pdf.org/styling) and [react-pdf.org/fonts](https://react-pdf.org/fonts)
-(both fetched):
-
-- **No CSS grid.** Flexbox only (`flexDirection`, `justifyContent`, `alignItems`, `flexWrap`, `gap`).
-- **Units**: `pt` is the default for bare numbers; `in`, `mm`, `cm`, `%`, `vw`, `vh` also accepted.
-- **Supported text props**: `fontSize`, `fontFamily`, `fontStyle`, `fontWeight`, `lineHeight`,
-  `letterSpacing`, `textAlign`, `textDecoration`, `textTransform`. `lineHeight` is a unitless
-  multiplier of `fontSize`.
-- **Built-in fonts** (no `Font.register` needed): `Courier`/`-Bold`/`-Oblique`/`-BoldOblique`,
-  `Helvetica`/`-Bold`/`-Oblique`/`-BoldOblique`, `Times-Roman`/`Times-Bold`/`Times-Italic`/`Times-BoldItalic`.
-  The docs note react-pdf "cannot ship a wide amount of them." **Bold and oblique are separate font
-  names, not weights** — `fontWeight: 'bold'` at `renderResume.tsx:15` works only because react-pdf
-  maps it onto `Helvetica-Bold`; `fontFamily: 'Helvetica-Bold'` is the unambiguous form.
-- A4 is **595 × 842 pt** (1 inch = 72 pt, so 0.5″ = 36 pt, 0.75″ = 54 pt, 1″ = 72 pt).
-
-**Verification note.** Every claim below is tagged with how it was obtained. "Fetched" means the
-cited URL was retrieved this session and the wording comes from it. Where only listicles/marketing
-blogs could be found, that is stated explicitly as **folklore** rather than dressed up.
+A4 is 595 × 842 pt; 1 inch is 72 pt.
 
 ---
 
@@ -74,9 +36,6 @@ it gets cut off" number as **folklore**; no vendor documentation for it was loca
 **Parsing risk from margins: none found.** No ATS vendor doc consulted (Greenhouse, Workday, Oracle
 Taleo) mentions margins at all. Parsers work on the extracted text stream, not the page box.
 
-**Pre-implementation state:** `renderResume.tsx:6` used `padding: 32` — **below every source's
-floor** (32 pt = 0.44″).
-
 ---
 
 ## 2. Body font size
@@ -99,8 +58,7 @@ that "ATS can't read below 10pt" is folklore** — parsers read the PDF text str
 point size is metadata. What _is_ documented (Greenhouse, below) is that _letterspaced_ text breaks
 parsing, which is a different failure mode.
 
-Since `renderResume.tsx` uses Helvetica, **10 pt is legitimate and 10.5 pt is the safer default**;
-9 pt is outside every guide.
+10 pt is legitimate for a sans face; 9 pt body text is outside every guide.
 
 ---
 
@@ -115,10 +73,6 @@ leading — they talk about "white space" qualitatively (§9).
 
 **→ `lineHeight: 1.2` to `1.45`.** At 10 pt body that is 12–14.5 pt per line.
 
-**Pre-implementation state:** `renderResume.tsx` set no `lineHeight` at all, so react-pdf applied its
-own default (approximately the font's built-in line gap, roughly 1.15–1.2 for Helvetica) — i.e. at
-or just below the bottom of Butterick's range, the "too tight" end.
-
 ---
 
 ## 4. Line length — and the honest conflict with A4
@@ -126,9 +80,8 @@ or just below the bottom of Butterick's range, the "too tight" end.
 [Butterick, _Line length_ (fetched)](https://practicaltypography.com/line-length.html): the ideal is
 **45–90 characters per line, including spaces**, and "characters per line works at any point size."
 
-**Measured against real font metrics.** Rather than estimate, average character advance was measured
-with the exact PDF engine react-pdf uses (`@react-pdf/pdfkit@5.1.1`, resolved from this repo's
-`node_modules`), using `widthOfString` on a representative resume bullet:
+**Measured against real font metrics.** Rather than estimate, average character advance was measured from
+the fonts' own metrics on a representative resume bullet:
 
 | Font        | Size | Avg char width | cpl @ 515 pt column (padding 40) | cpl @ 499 pt (padding 48) | cpl @ 487 pt (padding 54 = ¾″) |
 | ----------- | ---- | -------------- | -------------------------------- | ------------------------- | ------------------------------ |
@@ -215,13 +168,10 @@ words**," and Greenhouse's parse-failure article lists resumes lacking "clear se
 cause. The actionable rule is therefore: **use conventional section names** (`Experience`,
 `Education`, `Skills`) rather than creative ones, regardless of order.
 
-**Recommendation for this codebase.** The current order at `renderResume.tsx:54-89` is
-Skills → Experience → Education. That is defensible for an experienced tech candidate (skills block
-front-loads keywords for both the parser and a 6–10 second human scan — MIT CAPD notes recruiters
-spend "six to ten seconds reviewing a resume"). It is **wrong for a new grad**, where Education
-should precede Experience. Since the renderer receives a `Profile`, this could be a data-driven
-switch, but no primary source supports a specific years-of-experience threshold — that number is
-folklore, so if a threshold is implemented, treat it as a product choice, not a sourced one.
+**For this codebase.** Skills → Experience → Education suits an experienced candidate: the skills block
+puts keywords first for the parser and for a human scan that MIT CAPD puts at "six to ten seconds". It is
+wrong for a new graduate, where Education should come before Experience. No source gives a
+years-of-experience threshold, so choosing one would be a product decision.
 
 ---
 
@@ -242,7 +192,7 @@ names these formatting causes verbatim:
 - **Documents "uploaded as an image, rather than a document"** — flattened/scanned resumes confirmed.
 - **"A resume with spaces between the letters. While it may appear cohesive to the naked eye, the
   parser won't recognize the separate letters as a single word"** — **this is the letterspacing
-  hazard, and it is directly relevant to `letterSpacing` in react-pdf** (see below).
+  hazard** (see below).
 - Resumes lacking "clear sections and differing formats throughout".
 - **"Incomplete job titles. For example, Sr. Account Exec instead of Senior Account Executive"**.
 - File size: "Greenhouse Recruiting can't parse resumes larger than 2.5MB" (note: the separate
@@ -275,11 +225,9 @@ the TBE Career Center but not parsed. Taleo also enforces a much smaller size ce
 ### Lever
 
 **Could not verify against the vendor's own words.** `help.lever.co`'s "Understanding Resume Parsing"
-article ([URL](https://help.lever.co/hc/en-us/articles/20087345054749-Understanding-Resume-Parsing))
-returns HTTP 200 but is a JavaScript-rendered Salesforce help centre — a raw fetch yields only the
-loading shell, matching the SPA behaviour already documented for other vendors in
-`docs/ats-platform-detection.md:228-232`. Every "Lever needs single-column, no tables" claim reachable
-this session came from resume-tool blogs. **Treat Lever specifics as unverified**; the Greenhouse
+article ([URL](https://help.lever.co/hc/en-us/articles/20087345054749-Understanding-Resume-Parsing)) is JavaScript-rendered, so a raw
+fetch returns only the loading shell. Every "Lever needs single-column, no tables" claim that could be
+found came from resume-tool blogs. **Treat Lever specifics as unverified**; the Greenhouse
 list is the safe superset to design against.
 
 ### Ashby
@@ -291,26 +239,16 @@ a parsing spec. **Unverified.**
 
 ### Text as vector paths — verified directly for this renderer
 
-This is the one hazard that could plausibly come from the rendering library rather than the design.
-It does not: the PDF produced by the current `renderResume.ts` was text-extracted with `unpdf`
-(pdf.js) and returned clean, correctly ordered, selectable text including the `•` bullets:
-
-```
-"Akhtam Ismatov\nakhtam.ismatov@gmail.com · 415-937-4262 · ...\nSkills\n...\nExperience\nCheckr August 2022 – June 2024\nRole: Full-Stack Developer\n• Improved API response times by 75% ...\nEducation\n..."
-```
-
-**The renderer embeds real fonts and real text operators, not outlined paths**, and the
-single-column flow extracts in the correct reading order. Confirmed directly, not from docs — and
-re-confirmed after the move to `@libpdf/core`, which also embeds a real font program (subsetted to
-the glyphs each resume uses) and emits ordinary text-showing operators.
+The renderer embeds a real, subsetted font program and emits ordinary text-showing operators, not
+outlined paths. Extracting its output with `unpdf` (pdf.js) returns clean text in reading order, `•`
+bullets included; `renderResume.test.ts` checks this.
 
 ### The `letterSpacing` hazard, specifically
 
 Greenhouse's "spaces between the letters" failure is about _literal space characters_ between glyphs
 (`R E S U M E`), which produces `R E S U M E` in the text stream. **PDF `letterSpacing` is different**:
 it adjusts glyph advance via the Tc operator without inserting space characters, so the extracted
-string stays `RESUME`. The extraction above is the evidence that this spacing does not corrupt the
-text stream. `renderResume.ts` now emits that `Tc` operator directly (`ops.setCharSpacing`, reset to
+string stays `RESUME`. `renderResume.ts` emits that `Tc` operator directly (`ops.setCharSpacing`, reset to
 `0` after each tracked run so it cannot leak onto the rest of the page), and
 `renderResume.test.ts`'s "keeps tracked headings extractable as whole words" asserts both that
 `SKILLS` comes back whole and that it does _not_ come back as `S K I L L S` — which is what
@@ -320,26 +258,19 @@ large tracking is the one way to trip that.
 
 ### Design rules this yields
 
-| Rule                                                                                                                                                         | Confirmed by                                                                   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Single column, one linear flow                                                                                                                               | Greenhouse ("a columned layout")                                               |
-| No `<Table>`-shaped layouts; a two-`Text` flex row (company left, dates right) is **not** a table and is fine — it is one text run per cell in a single flow | Greenhouse (tables)                                                            |
-| Nothing in `fixed` page headers/footers — no name, contact, or page numbers                                                                                  | Greenhouse (headers/footers, text boxes)                                       |
-| No images, logos, icons, `Svg`, rating bars                                                                                                                  | Greenhouse (graphics/photos/word art), Workday (images), Taleo (image formats) |
-| Bullets: use `•` U+2022 (verified to extract cleanly) or `-`. Avoid decorative dingbats                                                                      | MIT CAPD: use standard bullets, avoid "unusual symbols or characters"          |
-| Spell out job titles in full ("Senior Account Executive")                                                                                                    | Greenhouse (incomplete job titles)                                             |
-| Conventional section headings                                                                                                                                | Greenhouse ("clear sections"), Workday ("order of words")                      |
-| Keep file well under 2.5 MB                                                                                                                                  | Greenhouse                                                                     |
+| Rule                                                                                                                                        | Confirmed by                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Single column, one linear flow                                                                                                              | Greenhouse ("a columned layout")                                               |
+| No `<Table>`-shaped layouts; a company-left, dates-right line is **not** a table and is fine — it is one text run per cell in a single flow | Greenhouse (tables)                                                            |
+| Nothing in `fixed` page headers/footers — no name, contact, or page numbers                                                                 | Greenhouse (headers/footers, text boxes)                                       |
+| No images, logos, icons, `Svg`, rating bars                                                                                                 | Greenhouse (graphics/photos/word art), Workday (images), Taleo (image formats) |
+| Bullets: use `•` U+2022 (verified to extract cleanly) or `-`. Avoid decorative dingbats                                                     | MIT CAPD: use standard bullets, avoid "unusual symbols or characters"          |
+| Spell out job titles in full ("Senior Account Executive")                                                                                   | Greenhouse (incomplete job titles)                                             |
+| Conventional section headings                                                                                                               | Greenhouse ("clear sections"), Workday ("order of words")                      |
+| Keep file well under 2.5 MB                                                                                                                 | Greenhouse                                                                     |
 
-`renderResume.tsx` already satisfies all of these. The `flexDirection: 'row'` header at
-`renderResume.tsx:14` is the only construct worth a second look, and it is safe: it renders two
-independent text runs, not a table grid, and the extraction test above shows them concatenating in
-reading order on one line.
-
-One content-level change considered by the research was removing `Role: ` from
-`Role: {job.title}`. The concern was that the non-standard prefix might be swallowed into the title
-string by a title-extracting parser. **This recommendation was rejected and not applied**; the
-current renderer intentionally retains the literal prefix.
+The renderer follows all of these. The company-left, dates-right line is two independent text runs, not a
+table, and extracts in reading order. The `Role: ` prefix is a Profile preference, on by default.
 
 ---
 
@@ -353,9 +284,7 @@ Ranked by what the primary sources actually endorse:
    "so the heading is visually closer to the text it introduces" — a directional rule with no number.
    Harvard's guide lists "white space" alongside bold and ALL CAPS as the three approved tools.
 2. **Weight (bold).** Butterick, _Bold or italic_: for sans serif faces "skip italic and use bold for
-   emphasis," because sans italics are too weak to read as emphasis. Since `renderResume.tsx` uses
-   Helvetica, **`Helvetica-Oblique` is a poor emphasis tool here** — the current `jobRole` styling
-   should stay roman or grey rather than becoming italic. Stanford BEAM: "Use bold font to highlight
+   emphasis," because sans italics are too weak to read as emphasis. The same holds for the job title line: roman or grey, not italic. Stanford BEAM: "Use bold font to highlight
    either your company or your title, whichever will be more impactful to your audience."
 3. **All caps + letterspacing, for section headings only.** Butterick, _All caps_: caps work "for
    headings under one line, headers, footers, captions, and labels," and **"Always add letterspacing
@@ -381,11 +310,8 @@ formatting like lines, graphics, and italics — unless they help readability."
 
 **Verdict for this renderer:** a full-width rule under each section heading is _defensible but not
 required_; it earns its place only because it is doing genre-recognition work (it makes the section
-boundary unmissable in a 6-second scan). If kept, **`borderBottomWidth: 0.75` sits in the middle of
-Butterick's 0.5–1 pt window.** The current `borderBottom: 1` at `renderResume.tsx:9` is at the top of
-that window and, as a shorthand, is less explicit than `borderBottomWidth` + `borderBottomColor`;
-without a colour it renders black, which is heavier than the rule needs to be. A mid-grey rule
-(`#999999`) at 0.75 pt reads as structure rather than as decoration. Rules do not affect parsing —
+boundary unmissable in a 6-second scan). 0.75 pt sits in the middle of
+Butterick's 0.5–1 pt window, and mid-grey reads as structure rather than decoration. Rules do not affect parsing —
 they are graphics operators, not text.
 
 ---
@@ -430,22 +356,8 @@ every typographic floor, provided the fill comes from _content_ rather than from
 - At 10 pt body with `lineHeight: 1.35`, one body line = **13.5 pt**. 762 / 13.5 ≈ **56 body lines**
   available; the 85% target needs ≈ **50 line-equivalents of content**.
 
-Working that through the recommended stylesheet below (name 20.4 + 3, contact 12.2 + 14, three section
-headings, two education entries):
-
-- Fixed chrome (name, contact, three headings, education) ≈ **193 pt**
-- Leaves ≈ **483 pt** for experience entries
-- Each role costs ≈ 37 pt of chrome (top margin + company line + title line) + 16 pt per bullet
-
-| Shape                 | Fits 85%?                               |
-| --------------------- | --------------------------------------- |
-| 3 roles × 7–8 bullets | ✅ ≈ 483 pt                             |
-| 4 roles × 5 bullets   | ✅ ≈ 468 pt                             |
-| 2 roles × 5 bullets   | ❌ ≈ 234 pt — page will look half-empty |
-
-**So 85% is a content requirement before it is a layout one.** If the tailored resume has fewer than
-roughly 20 total bullets across roles, no stylesheet can fill the page honestly, and the correct fix
-is upstream (generate more/longer bullets in
+**So 85% is a content requirement before it is a layout one.** Below roughly 20 bullets across all roles no
+stylesheet can fill the page honestly, and the correct fix is upstream (generate more/longer bullets in
 `apps/backend/src/llm/tailorResume.ts`) rather than inflating leading and margins to fake it. If it
 must be absorbed in layout, the sourced headroom is: `lineHeight` 1.35 → 1.45 (Butterick's ceiling),
 padding 40 → 54 (Harvard's floor), section `marginTop` 14 → 18. That recovers roughly 60–80 pt of
@@ -454,115 +366,3 @@ vertical fill — enough for a modest shortfall, not a large one.
 For the **overflow** direction (content spilling to page 2), the sourced headroom is the reverse and
 is smaller: `lineHeight` 1.35 → 1.25, padding 40 → 36 (MIT's floor), section `marginTop` 14 → 10.
 Below those, you are outside every source.
-
----
-
-## Recommendation — a coherent minimal stylesheet
-
-Every value below is inside the sourced ranges above. A4 = 595 × 842 pt.
-
-```ts
-const styles = StyleSheet.create({
-  // Padding 40pt (0.56"): inside MIT's 0.5–1.0" range, below Harvard's 0.75" floor.
-  // Horizontal 48pt keeps the measure at ~110 cpl (see §4) while preserving fill area.
-  // lineHeight 1.35 sits mid-range of Butterick's 120–145%.
-  page: {
-    paddingTop: 40,
-    paddingBottom: 40,
-    paddingHorizontal: 48,
-    fontSize: 10,
-    lineHeight: 1.35,
-    fontFamily: 'Helvetica',
-    color: '#000000',
-  },
-
-  // 17pt = 1.7x body. "Larger, darker" (Stanford Law); the ratio itself is unsourced.
-  // Tighter lineHeight because a single line needs no return-sweep leading.
-  name: {
-    fontSize: 17,
-    fontFamily: 'Helvetica-Bold',
-    lineHeight: 1.2,
-    letterSpacing: 0.3,
-    marginBottom: 3,
-  },
-
-  // 9pt = 0.9x body: de-emphasis. Grey rather than black; never in a page header (Greenhouse).
-  contactLine: { fontSize: 9, color: '#333333', marginBottom: 14 },
-
-  // 10.5pt = 1.05x body — Butterick's "smallest increment". Caps + bold + rule carry the hierarchy.
-  // Rule at 0.75pt is mid-window of Butterick's 0.5–1pt. Grey so it reads as structure, not ink.
-  // marginTop (14) > marginBottom (6): heading binds to the text below it.
-  sectionTitle: {
-    fontSize: 10.5,
-    fontFamily: 'Helvetica-Bold',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    borderBottomWidth: 0.75,
-    borderBottomColor: '#999999',
-    paddingBottom: 2,
-    marginTop: 14,
-    marginBottom: 6,
-  },
-  // Apply to the first section only, so it doesn't double up with contactLine's marginBottom.
-  sectionTitleFirst: { marginTop: 0 },
-
-  skillsLine: {},
-
-  // 9pt ≈ Butterick's 4–10pt / 50–100%-of-body paragraph spacing, at the top of that range,
-  // because a role is a bigger unit than a paragraph.
-  jobEntry: { marginTop: 9 },
-  jobEntryFirst: { marginTop: 0 },
-
-  jobHeader: { flexDirection: 'row', justifyContent: 'space-between' },
-  // Weight, not size, not italic — Helvetica's oblique is too weak for emphasis (Butterick).
-  jobCompany: { fontFamily: 'Helvetica-Bold' },
-  jobDates: { fontSize: 9.5, color: '#333333' },
-  jobRole: { marginTop: 1 },
-
-  // Hanging-indent look; the 11pt indent also shortens the measure slightly (§4).
-  bullet: { marginLeft: 11, marginTop: 2.5 },
-
-  educationEntry: { marginTop: 4 },
-});
-```
-
-### Proposed diff against the pre-implementation file
-
-| Style                       | Before                    | Recommended                           | Why                                                              |
-| --------------------------- | ------------------------- | ------------------------------------- | ---------------------------------------------------------------- |
-| `page.padding`              | `32`                      | `40` v / `48` h                       | 32 pt = 0.44″, below MIT's 0.5″ floor and Harvard's 0.75″        |
-| `page.lineHeight`           | _(unset, ≈1.15)_          | `1.35`                                | Below Butterick's 120% floor                                     |
-| `name.fontSize`             | `18`                      | `17`                                  | Cosmetic; frees 1–2 pt and keeps the scale at 1.7×               |
-| `name` weight               | _(regular)_               | `Helvetica-Bold`                      | The name is currently the only large-but-unbold element          |
-| `sectionTitle.fontSize`     | `12` (1.2×)               | `10.5` (1.05×)                        | Butterick's smallest-increment rule; caps + bold do the work     |
-| `sectionTitle` case         | mixed                     | `uppercase` + `letterSpacing: 0.8`    | Genre convention (Harvard); tracking per Butterick's caps rule   |
-| `sectionTitle.borderBottom` | `1`, black                | `borderBottomWidth: 0.75`, `#999999`  | Mid-window of Butterick's 0.5–1 pt; grey reads as structure      |
-| `sectionTitle.marginBottom` | `4`                       | `6`                                   | Heading needs to sit clear of its content                        |
-| `jobEntry.marginTop`        | `12`                      | `9`                                   | Recovers ~9 pt over three roles toward the fill target           |
-| `bullet.marginTop`          | `2`                       | `2.5`                                 | Slight separation at the higher leading                          |
-| `Role: {job.title}` (`:69`) | literal `"Role: "` prefix | drop the prefix                       | Rejected/not applied; the current renderer retains the prefix    |
-| first section / first entry | no special case           | `sectionTitleFirst` / `jobEntryFirst` | Avoids double spacing under `contactLine` and under each heading |
-
-**Implementation outcome:** most of this table landed, with a density ladder replacing several
-single fixed values. Unicode font support later changed Helvetica to the wider Noto Sans, so
-horizontal padding is now 42 pt to prevent avoidable line wraps while remaining above the 36 pt
-floor. The literal `Role: ` recommendation is now optional and defaults on.
-
-### What is deliberately _not_ changed
-
-- **Single column, no images, no fixed page header** — already correct, and confirmed safe against
-  Greenhouse, Workday, and Taleo.
-- **`•` U+2022 bullets** — verified to extract cleanly from this renderer's output.
-- **`flexDirection: 'row'` job header** — not a table; extraction preserves reading order.
-- **Section order (Skills → Experience → Education)** — defensible for an experienced candidate; would
-  need to become Education-first for a new grad, but no source supports a specific threshold (§6).
-
-### Open items
-
-- **New-grad section order** is a product decision, not a sourced one. If implemented, document the
-  threshold as a choice.
-- **Lever's parsing constraints remain unverified** (JS-rendered help centre). The Greenhouse rule set
-  is the safe superset in the meantime.
-- **The 85% fill target is folklore.** It is compatible with every typographic source _provided_ the
-  fill comes from content volume, not compression — and it should be enforced by generating enough
-  bullets upstream, with layout adjustment only as a small last-resort trim (§9).

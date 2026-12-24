@@ -29,17 +29,16 @@ const profile: Profile = {
 
 describe('AUTOFILL_SOURCE', () => {
   it('gives every category a disposition, so a new one cannot be added silently', () => {
-    // The property the old `default: undefined` destroyed: a 15th category used to compile, detect,
-    // cross every boundary and be skipped, indistinguishable from one deliberately left alone.
+    // A category without a rule must not compile. Skipped silently, it would look the same as one
+    // left alone on purpose.
     for (const category of FieldCategorySchema.options) {
       expect(AUTOFILL_SOURCE[category]).toBeDefined();
     }
   });
 
   it('records the cover-letter scope decision as a decision, not as an absence', () => {
-    // `PROGRESS.md` calls this out under "Constraints that look like mistakes": cover-letter fields
-    // are detected but deliberately not filled, because `answerQuestions` is wired only to
-    // `question` fields. Stated here, it is enforced rather than merely written down.
+    // Cover-letter fields are detected but deliberately not filled: `answerQuestions` handles only
+    // `question` fields.
     expect(autofillSource('cover_letter_text')).toBe('unsupported');
     expect(autofillSource('cover_letter_upload')).toBe('unsupported');
     expect(autofillSource('unknown')).toBe('unsupported');
@@ -84,7 +83,7 @@ describe('valueForCategory', () => {
   });
 
   // Split on a run of whitespace, not on one space: `'Ada  Lovelace'.split(' ')` yields an empty
-  // middle part, which used to reach the form as a leading space on the surname.
+  // middle part, which would put a leading space on the surname.
   it('splits a name on any run of whitespace, so a double space leaves no blank part', () => {
     const spaced = { ...profile, fullName: '  Ada   Lovelace King ' };
 

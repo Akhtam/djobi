@@ -80,7 +80,6 @@ export const WorkExperienceSchema: z.ZodObject<
     });
   }
 });
-/** Inferred type of {@link WorkExperienceSchema}. */
 export type WorkExperience = z.infer<typeof WorkExperienceSchema>;
 
 /** One degree in a profile's education history. */
@@ -98,7 +97,6 @@ export const EducationSchema: z.ZodObject<
   field: z.string().nullable(),
   graduationYear: z.string().nullable(),
 });
-/** Inferred type of {@link EducationSchema}. */
 export type Education = z.infer<typeof EducationSchema>;
 
 /**
@@ -133,7 +131,6 @@ export const StorySchema: z.ZodObject<
   action: z.string().describe('What you specifically did'),
   result: z.string().describe('The outcome, ideally with a concrete metric or impact'),
 });
-/** Inferred type of {@link StorySchema}. */
 export type Story = z.infer<typeof StorySchema>;
 
 /**
@@ -158,7 +155,6 @@ export const ProjectSchema: z.ZodObject<
   link: z.string().nullable(),
   technologies: z.array(z.string()).nullable(),
 });
-/** Inferred type of {@link ProjectSchema}. */
 export type Project = z.infer<typeof ProjectSchema>;
 
 /** A professional certification. `date` is whatever date the resume names — issued or expiring. */
@@ -170,7 +166,6 @@ export const CertificationSchema: z.ZodObject<
   issuer: z.string(),
   date: z.string(),
 });
-/** Inferred type of {@link CertificationSchema}. */
 export type Certification = z.infer<typeof CertificationSchema>;
 
 /**
@@ -191,7 +186,6 @@ export const AwardSchema: z.ZodObject<
   date: z.string(),
   description: z.string().optional(),
 });
-/** Inferred type of {@link AwardSchema}. */
 export type Award = z.infer<typeof AwardSchema>;
 
 /**
@@ -275,7 +269,6 @@ export const ProfileSchema: z.ZodObject<
     .default([])
     .describe("Prepared answers to recurring questions the fixed screening topics don't cover"),
 });
-/** Inferred type of {@link ProfileSchema}. */
 export type Profile = z.infer<typeof ProfileSchema>;
 
 /**
@@ -370,7 +363,6 @@ export const ExtractedProfileSchema: z.ZodObject<
   certifications: z.array(CertificationSchema),
   awards: z.array(AwardSchema),
 });
-/** Inferred type of {@link ExtractedProfileSchema}. */
 export type ExtractedProfile = z.infer<typeof ExtractedProfileSchema>;
 
 /**
@@ -383,7 +375,6 @@ export const RequirementKindSchema: z.ZodEnum<{
   required: 'required';
   unspecified: 'unspecified';
 }> = z.enum(['required', 'preferred', 'unspecified']);
-/** Inferred type of {@link RequirementKindSchema}. */
 export type RequirementKind = z.infer<typeof RequirementKindSchema>;
 
 /**
@@ -399,7 +390,6 @@ export const RequirementImportanceSchema: z.ZodEnum<{
   meaningful: 'meaningful';
   preferred: 'preferred';
 }> = z.enum(['critical', 'high', 'meaningful', 'preferred', 'low-signal']);
-/** Inferred type of {@link RequirementImportanceSchema}. */
 export type RequirementImportance = z.infer<typeof RequirementImportanceSchema>;
 
 /**
@@ -426,7 +416,6 @@ export const ImportanceTierSchema: z.ZodEnum<{
   stated: 'stated';
   structural: 'structural';
 }> = z.enum(['stated', 'structural', 'inferred']);
-/** Inferred type of {@link ImportanceTierSchema}. */
 export type ImportanceTier = z.infer<typeof ImportanceTierSchema>;
 
 /**
@@ -469,7 +458,6 @@ export const JobRequirementSchema: z.ZodObject<
       'The posting wording the band rests on: a verbatim quote for stated, a section or repetition reference for structural, null for inferred',
     ),
 });
-/** Inferred type of {@link JobRequirementSchema}. */
 export type JobRequirement = z.infer<typeof JobRequirementSchema>;
 
 /**
@@ -544,7 +532,6 @@ export const RequirementEvidenceSchema: z.ZodObject<
   verdict: RequirementEvidenceVerdictSchema,
   evidence: z.string().nullable(),
 });
-/** Inferred type of {@link RequirementEvidenceSchema}. */
 export type RequirementEvidenceEntry = z.infer<typeof RequirementEvidenceSchema>;
 
 /**
@@ -559,7 +546,6 @@ export const KeywordCategorySchema: z.ZodEnum<{
   'soft-skill': 'soft-skill';
   tool: 'tool';
 }> = z.enum(['language', 'framework', 'tool', 'platform', 'domain', 'soft-skill']);
-/** Inferred type of {@link KeywordCategorySchema}. */
 export type KeywordCategory = z.infer<typeof KeywordCategorySchema>;
 
 /**
@@ -587,7 +573,6 @@ export const JobKeywordSchema: z.ZodObject<
       "The posting's own spelling of this term, e.g. K8s; null if it already used the canonical form",
     ),
 });
-/** Inferred type of {@link JobKeywordSchema}. */
 export type JobKeyword = z.infer<typeof JobKeywordSchema>;
 
 /**
@@ -639,7 +624,6 @@ export const JobInfoSchema: z.ZodObject<
     .array(JobKeywordInputSchema)
     .describe('Skills/technologies/domain terms worth echoing in a tailored resume'),
 });
-/** Inferred type of {@link JobInfoSchema}. */
 export type JobInfo = z.infer<typeof JobInfoSchema>;
 
 /**
@@ -666,7 +650,6 @@ export const TailoredResumeSchema: z.ZodObject<
     }),
   ),
 });
-/** Inferred type of {@link TailoredResumeSchema}. */
 export type TailoredResume = z.infer<typeof TailoredResumeSchema>;
 
 /**
@@ -714,7 +697,6 @@ export const QuestionAnswerSchema: z.ZodObject<
     .default([])
     .describe('Story.id values this answer drew on, if any'),
 });
-/** Inferred type of {@link QuestionAnswerSchema}. */
 export type QuestionAnswer = z.infer<typeof QuestionAnswerSchema>;
 
 /**
@@ -736,7 +718,6 @@ export const ApplicationStageSchema: z.ZodEnum<{
   rejected: 'rejected';
   rejected_ats: 'rejected_ats';
 }> = z.enum(['applied', 'rejected_ats', 'phone_screen', 'onsite', 'offer', 'rejected']);
-/** Inferred type of {@link ApplicationStageSchema}. */
 export type ApplicationStage = z.infer<typeof ApplicationStageSchema>;
 
 /**
@@ -748,7 +729,6 @@ export const NoteCategorySchema: z.ZodEnum<{
   general: 'general';
   technical: 'technical';
 }> = z.enum(['technical', 'behavioral', 'general']);
-/** Inferred type of {@link NoteCategorySchema}. */
 export type NoteCategory = z.infer<typeof NoteCategorySchema>;
 
 /**
@@ -769,7 +749,6 @@ export const NoteSchema: z.ZodObject<
   text: z.string(),
   createdAt: z.string(),
 });
-/** Inferred type of {@link NoteSchema}. */
 export type Note = z.infer<typeof NoteSchema>;
 
 /** `POST /applications/:id/notes` body: {@link NoteSchema} minus server-assigned fields. */
@@ -777,7 +756,6 @@ export const NewNoteSchema: z.ZodObject<
   { category: typeof NoteCategorySchema; text: z.ZodString },
   z.core.$strip
 > = NoteSchema.omit({ id: true, createdAt: true });
-/** Inferred type of {@link NewNoteSchema}. */
 export type NewNote = z.infer<typeof NewNoteSchema>;
 
 /**
@@ -787,7 +765,6 @@ export type NewNote = z.infer<typeof NewNoteSchema>;
  */
 export const ApplicationSourceSchema: z.ZodEnum<{ autofill: 'autofill'; manual: 'manual' }> =
   z.enum(['autofill', 'manual']);
-/** Inferred type of {@link ApplicationSourceSchema}. */
 export type ApplicationSource = z.infer<typeof ApplicationSourceSchema>;
 
 /**
@@ -887,7 +864,6 @@ export const ApplicationSchema: z.ZodObject<
   bulletProvenance: z.array(BulletProvenanceEntrySchema).nullable(),
   createdAt: z.string(),
 });
-/** Inferred type of {@link ApplicationSchema}. */
 export type Application = z.infer<typeof ApplicationSchema>;
 
 /**
@@ -903,7 +879,6 @@ export const ApplicationListItemSchema: z.ZodObject<
   extractionVersion: true,
   bulletProvenance: true,
 });
-/** Inferred type of {@link ApplicationListItemSchema}. */
 export type ApplicationListItem = z.infer<typeof ApplicationListItemSchema>;
 
 /**
@@ -941,7 +916,6 @@ export const NewApplicationSchema: z.ZodObject<
   requirementEvidence: z.array(RequirementEvidenceSchema).nullable().default(null),
   bulletProvenance: z.array(BulletProvenanceEntrySchema).nullable().default(null),
 });
-/** Inferred type of {@link NewApplicationSchema}. */
 export type NewApplication = z.infer<typeof NewApplicationSchema>;
 
 /**

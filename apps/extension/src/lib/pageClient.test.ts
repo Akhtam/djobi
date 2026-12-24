@@ -4,10 +4,8 @@ import type { ScrapeJobDescriptionResponse } from './messages';
 import { chromePageClient, PageResponseError } from './pageClient';
 
 /**
- * These rules used to live inline in `background/applicationPipeline.ts`'s default deps, where the
- * only way to reach them was to run a whole Analysis or Fill Step. Both are the kind of thing that
- * fails silently when wrong: an unread `lastError` is a console warning nobody sees, and an
- * `ArrayBuffer` on the wire arrives as `{}` rather than throwing.
+ * Both rules here fail silently when broken: an unread `lastError` is a console warning nobody
+ * sees, and an `ArrayBuffer` in a message arrives as `{}` rather than throwing.
  */
 
 const resumeField: DetectedField = {

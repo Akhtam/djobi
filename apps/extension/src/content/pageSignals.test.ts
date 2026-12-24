@@ -66,9 +66,8 @@ describe('labelText', () => {
   });
 
   it("excludes a nested control's own text, so a pre-filled wrap-style label doesn't read its value as part of the label", () => {
-    // Lever wraps a `<select>` inside its own `<label>`. The select's selected option contributes
-    // its text to the label's `textContent`, so a pre-filled field's label used to read
-    // "Country United States" and stop matching anything.
+    // Lever wraps a `<select>` inside its own `<label>`, so the selected option's text is part of
+    // the label's `textContent`. A pre-filled field must not read "Country United States".
     document.body.innerHTML = `
       <label id="l">Country
         <select><option value="us" selected>United States</option></select>
@@ -153,9 +152,8 @@ describe('isRequiredProxy', () => {
 describe('fieldWrappers / getSignal — the Ashby field-path regression', () => {
   it("finds the wrapper's label when a for= points at a field path rather than the input's id", () => {
     // Ashby's `for` names the field path (`_systemfield_location`), which the input's own id never
-    // matches — every `for`-, wrapper- and ARIA-based lookup misses, and the search used to fall
-    // through to the placeholder ("Start typing…" on every Ashby combobox), sending that text to
-    // the answer-drafting model as the question. This is that exact shape.
+    // matches, so every `for`-, wrapper- and ARIA-based lookup misses. Falling through to the
+    // placeholder would send "Start typing…" to the model as the question.
     document.body.innerHTML = `
       <div class="field-wrapper">
         <label for="_systemfield_location">Where are you currently located?</label>

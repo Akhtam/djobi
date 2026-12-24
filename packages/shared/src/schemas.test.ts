@@ -313,9 +313,8 @@ describe('ProfileSchema', () => {
 });
 
 /**
- * The bootstrap every extension surface runs through. A Profile is read back from jsonb exactly as
- * it was written, so one saved before a field existed comes back without it — and the options form
- * binds straight to those keys, so a missing one used to crash the page on render.
+ * A Profile saved before a field existed comes back from jsonb without it, and the options form
+ * binds straight to those keys, so a missing one would crash the page.
  */
 describe('parseProfile', () => {
   it('completes a Profile saved before a field existed, rather than rejecting it', () => {
@@ -622,9 +621,8 @@ describe('QuestionAnswerSchema', () => {
   });
 
   it('reads a missing sourceStoryIds as an empty one, rather than failing the whole batch of answers', () => {
-    // The model omits the key instead of sending `[]` when an answer drew on no story. This used
-    // to reject, and because `callStructured` validates the tool input as a single object, one
-    // omission took every other answer down with it.
+    // The model omits the key instead of sending `[]` when an answer drew on no story. The whole
+    // tool input is validated as one object, so rejecting it would lose every other answer too.
     const result = QuestionAnswerSchema.safeParse({
       fieldId: 'field-2',
       question: 'Why this company?',

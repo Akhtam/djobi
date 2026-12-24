@@ -879,8 +879,8 @@ describe('runFill', () => {
     await runFill(7, profile, deps);
 
     expect(deps.backend.renderResumePdf).not.toHaveBeenCalled();
-    // The trailing `0` is the frame the form was reported from. Broadcasting instead — which this
-    // used to do — lets any other frame in the tab answer first with an empty result.
+    // The trailing `0` is the frame the form was reported from. A broadcast would let any other
+    // frame in the tab answer first with an empty result.
     expect(deps.page.fill).toHaveBeenCalledWith(
       7,
       {
@@ -897,8 +897,8 @@ describe('runFill', () => {
 
   it('fills the form the page holds now, not the one detected when the Analysis Step started', async () => {
     stubChrome();
-    // The run was analyzed from a pasted job description before the form had rendered — the exact
-    // case that used to report "nothing was filled" no matter how complete the form later became.
+    // The run was analyzed from a pasted job description before the form had rendered, so the
+    // fields must come from the Fill Step's own scan.
     await seedReviewRun(7, []);
     const deps = makeDeps({
       scan: vi.fn().mockResolvedValue({ fields: [emailField] }),
@@ -1119,9 +1119,8 @@ describe('runFill', () => {
   });
 
   it('reports zero filled fields when detection found nothing, so an empty run cannot pass for a success', async () => {
-    // `unresolvedRequiredFields` is derived by filtering `fields`, so it is empty here too — the
-    // panel used to read that as "everything resolved" and show a green check for a run that
-    // touched nothing at all.
+    // `unresolvedRequiredFields` is derived by filtering `fields`, so it is empty here too. Empty
+    // must not read as "everything resolved" for a run that touched nothing.
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [] });
     await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
@@ -1139,8 +1138,8 @@ describe('runFill', () => {
 
   it('renders the tailored resume once any resume_upload field is detected, leaving which input receives it to the content script', async () => {
     // An ATS can render several `resume_upload` inputs (Ashby pairs an unlabeled decoy with the
-    // real, required one). This step only decides *whether* a resume is needed; `content/index.ts`
-    // decides where it lands, and has its own regression test for that.
+    // required one). This step only decides whether a resume is needed; `content/fillForm.ts`
+    // decides where it lands.
     const decoyField: DetectedField = {
       id: 'f-decoy',
       label: '',
@@ -1421,9 +1420,8 @@ describe('runFill', () => {
   });
 
   /**
-   * The same rule from the other side: a Fill that never wins the run must abort nobody. It used to
-   * claim the cancellable slot first and check the run afterwards, so a Fill commanded during an
-   * Analysis killed that Analysis and then declined to do anything itself.
+   * The same rule from the other side: a Fill that never wins the run must abort nobody. Claiming
+   * the cancellable slot before checking the run would kill a running Analysis for nothing.
    */
   it('does not cancel an Analysis in flight when a Fill it cannot claim arrives', async () => {
     stubChrome();
@@ -1496,9 +1494,9 @@ describe('runFill', () => {
   });
 
   it('aborts a resume render a newer analysis has superseded, rather than paying for it in full', async () => {
-    // The run-identity re-checks stop a superseded run from *acting* on the page; they cannot stop
-    // the generation it already started. `/render-resume-pdf` is the one place a Fill Step spends
-    // model time, and it used to run to completion for a run whose result nothing would use.
+    // The run-identity checks stop a superseded run from acting on the page, not the generation it
+    // already started. `/render-resume-pdf` is the slow request in a Fill Step, so it has to be
+    // aborted.
     stubChrome();
     await seedReviewRun(7, [resumeField]);
     let renderSignal: AbortSignal | undefined;
@@ -1599,9 +1597,8 @@ describe('runFill source-status guard', () => {
     await patchPipelineRun(7, run!.runId, { status });
   }
 
-  // `filling` and `saving` are the two statuses the panel's Fill button is disabled for. A second
-  // command arriving in one of them is either a duplicate of the step already running or an
-  // out-of-sequence one; both used to pass, because the only check was that analyzed data existed.
+  // The panel disables Fill in `filling` and `saving`, so a command arriving in one of them is a
+  // duplicate or out of sequence. Having analyzed data is not enough to accept it.
   it.each(['filling', 'saving'] as const)('ignores a fill commanded while %s', async (status) => {
     stubChrome();
     await seedRunAt(status);

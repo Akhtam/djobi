@@ -113,9 +113,8 @@ describe('tailorResume', () => {
     const schema = request.responseFormat.schema;
     expect(schema.properties).not.toHaveProperty('skillIndices');
     expect(schema.properties).not.toHaveProperty('skills');
-    // Keywords each provider takes a different view of. `strict: true` used to reject these before
-    // a request was ever sent; nothing does now, so the schemas have to stay inside the subset
-    // every route can serve, and this is what says so.
+    // Keywords that providers support differently. Nothing rejects them before a request is sent,
+    // so the schemas have to stay inside the subset every route can serve.
     expect(JSON.stringify(schema)).not.toContain('minimum');
     expect(JSON.stringify(schema)).not.toContain('minLength');
     const roleProperties = schema.properties.workExperience.items.properties;

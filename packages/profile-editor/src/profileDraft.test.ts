@@ -78,7 +78,6 @@ describe('profile draft normalization', () => {
       technologies: null,
     };
 
-    // The three cases both editors used to write out inline: edit, remove, append.
     expect(spliceProjectBullets(project, 1, 1, 'rewritten').bullets).toEqual([
       'first',
       'rewritten',

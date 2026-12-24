@@ -682,12 +682,10 @@ describe('fillForm', () => {
   });
 
   it('fills a react-select combobox, which opens on mousedown and clears its own search text on select', async () => {
-    // The widget this project kept failing on, reproduced from its actual contract rather than
-    // imagined: react-select binds its control to `onMouseDown` and *only* an option to `onClick`;
-    // its trigger is a search input whose text it wipes the moment a choice is accepted; and it
-    // renders the chosen label into a separate element, alongside a hidden `<input required>` that
-    // exists exactly while it holds no value — the element every "This field is required." under a
-    // visibly-filled Greenhouse dropdown was coming from.
+    // react-select binds its control to `onMouseDown` and only an option to `onClick`, wipes its
+    // search text when a choice is accepted, and renders the chosen label in a separate element. A
+    // hidden `<input required>` exists exactly while it holds no value, and is what triggers "This
+    // field is required."
     reactSelect(['LinkedIn', 'Otta']);
 
     const filled = await fillForm(document, [COMBOBOX_FIELD], { f1: 'LinkedIn' }, FAST);
@@ -701,9 +699,8 @@ describe('fillForm', () => {
   });
 
   it('reports a react-select combobox unfilled when the widget ignored the option press, rather than trusting the search text left behind', async () => {
-    // The inversion that made the bug invisible. Search text renders identically to a chosen value,
-    // so reading the trigger reported *this* — a field the ATS will reject as empty — as filled,
-    // and the real success above as a failure.
+    // Search text looks identical to a chosen value, so reading the trigger would report a field
+    // the ATS will reject as empty as filled.
     reactSelect(['LinkedIn'], { ignoreSelect: true });
 
     const filled = await fillForm(document, [COMBOBOX_FIELD], { f1: 'LinkedIn' }, FAST);
@@ -775,11 +772,8 @@ describe('fillForm', () => {
       FAST,
     );
 
-    // Two presses, not one: these buttons never set `aria-checked`, so `fillGroup`'s verification
-    // fails after the first pass and the retry pass presses the same choice again — the documented
-    // behaviour for a widget that ignores a press (`fillForm.ts`'s `activateChoice`). The single
-    // press this used to assert was an artefact of the call not being awaited: the assertion ran
-    // while the retry was still pending, so it measured the first pass only.
+    // Two presses: these buttons never set `aria-checked`, so verification fails after the first
+    // pass and the retry presses the same choice again (`fillForm.ts`'s `activateChoice`).
     expect(clicked).toEqual(['opt-no', 'opt-no']);
   });
 
@@ -812,19 +806,14 @@ describe('fillForm', () => {
       FAST,
     );
 
-    // Two presses, not one: these buttons never set `aria-checked`, so `fillGroup`'s verification
-    // fails after the first pass and the retry pass presses the same choice again — the documented
-    // behaviour for a widget that ignores a press (`fillForm.ts`'s `activateChoice`). The single
-    // press this used to assert was an artefact of the call not being awaited: the assertion ran
-    // while the retry was still pending, so it measured the first pass only.
+    // Two presses, for the same reason as above: these buttons never set `aria-checked`.
     expect(clicked).toEqual(['opt-yes', 'opt-yes']);
   });
 
   it('presses an ARIA choice through the full mouse sequence, for a group whose buttons act on mousedown', async () => {
-    // The mirror of the react-select trigger case, on the other widget shape: an ARIA choice is a
-    // `<button>` with no activation behaviour of its own, so whether a press registers is entirely
-    // down to which event the widget bound. Ashby's yes/no buttons are this shape, and a lone
-    // `click()` — what this module used to send every group — reaches a `mousedown` handler never.
+    // An ARIA choice is a `<button>` with no activation behaviour of its own, so only the event the
+    // widget bound registers. A lone `click()` never reaches a `mousedown` handler, which Ashby's
+    // yes/no buttons can use.
     document.body.innerHTML = `
       <div id="f1" role="radiogroup">
         <button type="button" role="radio" id="opt-yes" aria-checked="false">Yes</button>
@@ -1220,10 +1209,8 @@ describe('attachResumeFile', () => {
   });
 
   it("exposes the file through the drop event's `dataTransfer.items`, the list react-dropzone reads", async () => {
-    // Regression: `items` used to be `{ add: () => {} }` — truthy, so react-dropzone's
-    // file-selector took its `items` branch, found no `length`, and extracted zero files while
-    // ignoring `files` entirely. Ashby's uploader is react-dropzone, so the resume silently never
-    // attached.
+    // react-dropzone (Ashby) reads `items` whenever it is truthy and ignores `files`, so an `items`
+    // stub without a length makes it extract no files.
     document.body.innerHTML = `<input type="file" id="resume" />`;
     const input = document.querySelector<HTMLInputElement>('#resume')!;
     const file = new File(['%PDF-1.4 ...'], 'resume.pdf', { type: 'application/pdf' });

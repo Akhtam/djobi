@@ -226,13 +226,7 @@ describe('application detail', () => {
   });
 });
 
-/**
- * The posting the run actually analyzed, and what the resume had to show for its requirements.
- *
- * Both were already being written at every save (`raw_description`, `requirement_evidence`) and read
- * back nowhere outside the Analytics roll-up — the storage was paid for and bought nothing. These
- * are the tests for it being read where it answers a question about *this* application.
- */
+/** The posting the run analyzed, and what the resume had to show for its requirements. */
 describe('what the analysis read, and what it found', () => {
   beforeEach(() => {
     window.location.hash = '#/applications/app-brex';

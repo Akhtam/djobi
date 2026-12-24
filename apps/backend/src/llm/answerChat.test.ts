@@ -225,9 +225,9 @@ describe('answerChat', () => {
   });
 
   it('retries a cold turn whose answer came back empty rather than absent', async () => {
-    // The two are the same thing everywhere else in this module, and the instructions tell the
-    // model to *leave out* an answer it hasn't written — so a model complying with `''` used to
-    // fail the schema, which is classified non-retryable, and reached the candidate as a 500.
+    // The instructions tell the model to leave out an answer it hasn't written, and `''` is a
+    // common way to comply. A schema failure isn't retried, so rejecting it would reach the
+    // candidate as a 500.
     mockDoGenerate
       .mockResolvedValueOnce(objectGeneration({ reply: 'Here you go.', revisedAnswer: '   ' }))
       .mockResolvedValueOnce(

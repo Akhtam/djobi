@@ -144,7 +144,7 @@ _Avoid_: type, kind, origin
 
 **Stage**:
 Where an Application has got to in the employer's interview pipeline: `applied` → `rejected_ats` → `phone_screen` → `onsite` → `offer` → `rejected`. Defaults to `applied`, and is never null, so nothing downstream has to null-check it. The two rejection values are deliberately distinct rather than one `rejected` plus a flag: `rejected_ats` means the application was screened out before ever reaching a human, while `rejected` is a rejection after contact was made — they share one "Rejected" filter pill in the Dashboard's list since both are terminal outcomes a candidate searches for the same way.
-_Avoid_: status (there is no longer a separate status field — see Application), step
+_Avoid_: status, step
 
 **Note**:
 One timestamped, categorized entry (`technical` / `behavioral` / `general`) in an Application's notes log. Appended, never overwritten, so interview questions recorded against one Application stay usable as preparation for the next. A candidate may **delete** one — behind a confirmation, and never in bulk — but may not edit it: a note rewritten in place is history that can no longer be trusted, while a note removed is one the candidate has said never belonged in the log. "Never overwritten" is a rule about concurrent writes not losing each other, not a claim that entries are permanent.

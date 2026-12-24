@@ -3,10 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { carryEnrichment, enrichWithApiOracle } from './apiDetectors';
 
 /**
- * Every test drives the one exported function with a stubbed `fetch`. The per-platform URL parsers
- * and merge helpers used to be exported purely so tests could reach them; asserting on the endpoint
- * a URL produces and the fields a response yields covers the same ground through the interface the
- * background actually calls.
+ * Every test drives the one exported function with a stubbed `fetch`, asserting on the endpoint a
+ * URL produces and the fields a response yields.
  */
 
 function field(overrides: Partial<DetectedField>): DetectedField {
@@ -204,11 +202,8 @@ describe('enrichWithApiOracle', () => {
   });
 
   describe('Ashby', () => {
-    // These used to assert that an Ashby posting URL produced
-    // `POST https://api.ashbyhq.com/posting-api/job-posting/{id}`, and that a response shaped like
-    // `applicationFormDefinition` enriched a field. Both passed for the whole life of the oracle,
-    // which never enriched anything: the endpoint returns 401, and no public Ashby path serves that
-    // response shape. Green tests over a dead adapter — so they went with it.
+    // Ashby's public posting API answers 401 and no public path serves its form schema; see the
+    // note in `apiDetectors.ts`.
     it('recognizes no Ashby URL, because no Ashby oracle exists to be fooled into a 401', async () => {
       const fetchImpl = stubFetch({});
 

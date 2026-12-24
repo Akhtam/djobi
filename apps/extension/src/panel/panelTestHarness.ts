@@ -77,7 +77,7 @@ export const jobPageData = {
   fields: [questionField, emailField, nameField],
 };
 
-/** The posting a test pastes in — the Analysis Step's only input now that nothing is scraped. */
+/** The posting a test pastes in, the Analysis Step's only input. */
 export const JOB_DESCRIPTION = 'Senior Engineer at Acme, building the platform team.';
 
 export interface StubOptions {

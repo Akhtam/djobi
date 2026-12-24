@@ -521,7 +521,7 @@ describe('useActiveRun: edits', () => {
     act(() => result.current.edit(run.runId, { answers: run.answers, jobDescription: 'A' }));
     act(() => result.current.edit(run.runId, { answers: run.answers, jobDescription: 'AB' }));
 
-    // Let the refusal's store re-read settle — the point at which the old code clobbered 'AB'.
+    // Let the refusal's store re-read settle; it must not overwrite 'AB'.
     await settle();
 
     expect(result.current.run?.jobDescription).toBe('AB');

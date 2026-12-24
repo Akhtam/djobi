@@ -127,10 +127,9 @@ describe('resolving a drafted answer back onto the page it was detected from', (
   });
 
   it('takes the native input when a group renders an ARIA proxy beside it under the same label', () => {
-    // The two halves used to grade this differently. Detection prefers native inputs and falls back
-    // to ARIA only when there are none; the Fill Step hand-concatenated both selector lists into
-    // one literal and queried them together — so it saw two choices labelled "Yes", matched
-    // neither, and left the field blank.
+    // Detection prefers native inputs and uses ARIA choices only when there are none. Filling must
+    // do the same: querying both sees two choices labelled "Yes", matches neither and leaves the
+    // field blank.
     document.body.innerHTML = `
       <fieldset>
         <legend>Are you over 18?</legend>

@@ -1,10 +1,7 @@
 /**
- * Shared rendering and fixture helpers for the feature-oriented test files in this directory.
- *
- * Splitting tests by feature does not mean replacing integration tests with isolated component
- * tests — every file here still drives the whole `<App>` through `createFixtureDashboardClient`,
- * the only substitution any of these tests make. Keep a helper here only once a second file needs
- * it; a helper used by one file belongs in that file, next to the tests it serves.
+ * Shared helpers for the feature tests here. Every file drives the whole `<App>` through
+ * `createFixtureDashboardClient`, the only substitution any of them make. Keep a helper here only
+ * once a second file needs it.
  */
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

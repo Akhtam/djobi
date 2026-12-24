@@ -9,7 +9,7 @@
 A Chrome extension that autofills job applications on ATS sites (Greenhouse, Ashby, Lever, Workday,
 ...) with an AI-tailored resume and drafted answers to freeform questions, backed by a local
 server, a persisted history of past applications, and a web dashboard for tracking them. See
-`PROGRESS.md` for what's built and `CONTEXT.md` for domain terminology.
+`CONTEXT.md` for domain terminology.
 
 ## Architecture
 
@@ -187,7 +187,7 @@ BETTER_AUTH_SECRET=
 its first auth request if `BETTER_AUTH_SECRET` is unset (generate one with `openssl rand -base64 32`). `PORT`
 defaults to 5391. The rest of `apps/backend/.env.example` (`BETTER_AUTH_URL`, `PUBLIC_ORIGINS`,
 `NODE_ENV`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`) is optional and only needed for a real
-deploy or Google sign-in — see `docs/multi-tenant-auth.md`. Email/password sign-in works with none
+deploy or Google sign-in. Email/password sign-in works with none
 of them set.
 
 Most of the local wiring is otherwise deliberately hardcoded rather than configurable:
@@ -369,7 +369,7 @@ read-only list:
   be deleted (behind a confirmation), and so can the whole application.
 - **Profile** (`#/profile`) is the same profile editor as the extension's options page, built from
   the same `@djobi/profile-editor` package, so you can set up or edit your profile from either
-  surface — the options page is no longer the only place to do this.
+  surface.
 - **Analytics** (`#/analytics`) is a retrospective on the postings you've already saved as
   applications: which keywords they ask for, and which of them your profile doesn't evidence. It's
   a gap analysis over your own saved postings, not a survey of the job market.
@@ -405,4 +405,4 @@ CI (`.github/workflows/ci.yml`) runs `format:check`, `typecheck`, `build` and `t
 request and every push to `main`, on Linux — the host here is macOS, and a case-sensitive filesystem
 catches import-casing bugs that are invisible locally.
 
-Known issues and loose ends live in `PROGRESS.md` → "Known loose ends".
+Unfinished work and known gaps are in `docs/open-work.md`.

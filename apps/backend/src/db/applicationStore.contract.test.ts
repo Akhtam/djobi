@@ -541,11 +541,9 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
   });
 
   /**
-   * The property Phase A (`docs/multi-tenant-auth.md`) exists to guarantee: nothing here is
-   * reachable, readable or writable by a `userId` other than the one that created it. Every one of
-   * `ApplicationStore`'s ten methods gets one case, `duplicateSummary` most deliberately of all —
-   * an unscoped guard would tell USER_B "you already applied" to a posting only USER_A has ever
-   * seen.
+   * Nothing is reachable, readable or writable by a `userId` other than the one that created it.
+   * The Duplicate Guard matters most: unscoped, it would tell USER_B "you already applied" to a
+   * posting only USER_A has seen.
    */
   describe('user scoping', () => {
     it("list only ever returns the calling user's own rows", async () => {

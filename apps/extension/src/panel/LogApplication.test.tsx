@@ -1,9 +1,7 @@
 /**
- * The Log tab, driven through the same `BackendClient` seam the rest of the panel's tests use.
- *
- * Nothing here goes near `applicationPipeline` or `tabStore` on purpose — that this flow needs
- * neither is the whole reason it's a separate tab, so a test that had to stub them would be
- * evidence the split had leaked.
+ * The Log tab, driven through the same `BackendClient` seam as the rest of the panel's tests. It
+ * needs neither `applicationPipeline` nor `tabStore`, so a test that has to stub them means the
+ * split has leaked.
  */
 import {
   baseResumeOf,
@@ -271,11 +269,8 @@ describe('the Log tab', () => {
   });
 
   it('logs the application anyway when the duplicate lookup itself fails', async () => {
-    // The Duplicate Guard warns; it never gates. This flow used to run the lookup beside the
-    // extraction in one `Promise.all` and call the pair, so a backend that couldn't answer a
-    // *warning* reported the extraction as failed — throwing away a model call that had already
-    // succeeded and leaving the candidate unable to record an application they had made. The rule
-    // now lives in `@djobi/shared`'s `duplicateGuard.ts`, which resolves rather than rejects.
+    // The Duplicate Guard warns and never blocks. A failed lookup must not discard an extraction
+    // that succeeded, which is why `duplicateGuard.ts` resolves rather than rejects.
     const { saved } = stubBackend({ duplicateFailure: 'Failed to fetch' });
     // The guard's own warning; asserted where failing open is the subject, in
     // `background/applicationPipeline.test.ts`.

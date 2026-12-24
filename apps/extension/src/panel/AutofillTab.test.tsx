@@ -226,8 +226,8 @@ describe('AutofillTab', () => {
   });
 
   it('leaves the paste box empty even when a form is detected, and keeps Analyze disabled until something is pasted', async () => {
-    // Detecting the form says nothing about the posting: the application page is a different page
-    // from the job ad, which is why the scrape it used to be pre-filled from was dropped.
+    // The application page is a different page from the job ad, so detecting the form must not
+    // pre-fill the description.
     const { sendMessage } = await stubChrome({
       tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
       profile,
@@ -776,10 +776,8 @@ describe('AutofillTab', () => {
   });
 
   it('distinguishes a form it never found from one that kept nothing it was given', async () => {
-    // Both are zero fields written, and they used to share one banner telling the user to reload
-    // the page. That advice is wrong here: the form was detected perfectly well and the *page*
-    // rejected every write, so reloading changes nothing and the reload advice sends the user
-    // after the wrong problem.
+    // No fields written, but the form was detected and the page rejected every write. Reloading
+    // would change nothing, so this must not share the "reload the page" advice.
     await stubChrome({
       tabUrl: 'https://jobs.lever.co/acme/1/apply',
       profile,

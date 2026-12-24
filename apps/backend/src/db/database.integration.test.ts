@@ -96,9 +96,8 @@ describe('getApplicationDuplicateSummary integration', () => {
   });
 
   /**
-   * The case exact-URL matching missed, and the reason `job_key` exists: the same posting reached
-   * through an ad link or from the application screen used to read as a new job and cost a full
-   * re-analysis. Each of these normalizes onto the stored key.
+   * Why `job_key` exists: the same posting reached through an ad link or from the application
+   * screen has a different URL. Each of these normalizes onto the stored key.
    */
   it.each([
     ['tracking parameters', 'https://example.com/jobs/1?utm_source=newsletter&gh_src=board'],
@@ -333,11 +332,8 @@ describe('postgresApplicationStore integration', () => {
   });
 
   /**
-   * The append is one `notes || …` statement rather than a read, a push and a write. Two notes
-   * added close together — the dashboard open in two tabs, or a double-submitted form — both read
-   * the same array under read-modify-write and the second write silently discards the first. That
-   * is exactly the loss an append-only log exists to prevent, so the concatenation happens in
-   * Postgres.
+   * Two notes added close together must both survive. Under read-modify-write each request reads
+   * the same array, and the second write drops the first note.
    */
   it('keeps both notes when two are appended concurrently', async () => {
     const { id } = await saveApplication(

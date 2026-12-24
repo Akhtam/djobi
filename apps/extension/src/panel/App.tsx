@@ -149,14 +149,9 @@ export function App({ client }: { client: BackendClient }) {
       )}
 
       {/*
-        Distinct from `profile-error` below: a 401 that survived `withSessionRecovery`'s own
-        adopt-and-retry means there really is nothing to sign in with here — not this browser's
-        dashboard session (there may be none open, or its cookie may not be reachable from this
-        extension — see `sharedSessionCookie.ts`) and not a token of the extension's own. That's
-        "go sign in," never "the backend is unreachable," so it gets its own copy and its own
-        primary action rather than sharing profile-error's backend-focused one. The options page is
-        where sign-in actually lives (`options/App.tsx`'s own `Login`) — the panel has no sign-in
-        form of its own to render here.
+        Not `profile-error`: a 401 that survived `withSessionRecovery` means there is no session to
+        use, so the advice is to sign in, not to check the backend. Sign-in lives on the options
+        page; the panel has no form for it.
       */}
       {bootstrap === 'unauthorized' && (
         <div className="panel-body">
@@ -245,10 +240,9 @@ export function App({ client }: { client: BackendClient }) {
           </nav>
 
           {/*
-            Every pane stays mounted and is hidden rather than unmounted. Extracting a posting on the
-            Log tab is a model call, and an Ask thread is a conversation; switching to Autofill to
-            glance at the run used to throw either away — the panel's promise is that nothing in
-            flight is lost by looking somewhere else.
+            Every pane stays mounted and is hidden instead: an extraction on the Log tab is a model
+            call and an Ask thread is a conversation, and looking at another tab must not lose
+            either.
           */}
           <div className="panel-body" hidden={tab !== 'log'}>
             <LogApplication client={client} profile={profile} activeTabUrl={activeRun.tabUrl} />

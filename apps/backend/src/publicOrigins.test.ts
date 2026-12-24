@@ -15,8 +15,8 @@ describe('publicOrigins', () => {
   });
 
   it('is empty when the variable is set but blank, rather than holding an empty origin', () => {
-    // `.env.example` ships `PUBLIC_ORIGINS=`, so this is the local-dev default, not an edge case.
-    // The `''` it used to produce went straight into both origin allowlists.
+    // `.env.example` ships `PUBLIC_ORIGINS=`, so this is the local default. An `''` entry would go
+    // straight into both origin allowlists.
     process.env.PUBLIC_ORIGINS = '';
     expect(publicOrigins()).toEqual([]);
 

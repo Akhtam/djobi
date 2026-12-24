@@ -48,7 +48,7 @@ deploy is still the plan for a real production deploy; this ADR only changes wha
 and how. A Worker deploy still cannot open a raw TCP socket, so `pg` as written here will not run
 inside one. That is accepted now because:
 
-- The Worker entrypoint doesn't exist yet (ADR-0001's "Known porting items" — no `wrangler` config
+- The Worker entrypoint doesn't exist yet (see ADR-0001 — no `wrangler` config
   is in the repo). Nothing that runs today is broken by this.
 - Open-source local-dev reach — "clone the repo, run it, no cloud account required" — is a nearer
   and more valuable goal right now than a deploy target that isn't built.

@@ -71,10 +71,8 @@ describe('detectedFields', () => {
   });
 
   it('holds the run snapshot until an enrichment already in flight lands', async () => {
-    // The bug this module exists for. Analysis read the frame store the moment the candidate
-    // clicked, so clicking before the oracle answered analyzed DOM-only fields: the questions
-    // crossing to the backend carried the page's wording of the choices rather than the API's, and
-    // the answers drafted from them matched no element at fill time.
+    // Analyzing before the oracle answers would send the page's wording of the choices instead of
+    // the API's, and answers drafted from it would match no element at fill time.
     const { fetchImpl, release } = gatedFetch(SCHEMA);
     vi.stubGlobal('fetch', fetchImpl);
 

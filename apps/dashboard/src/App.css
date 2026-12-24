@@ -140,11 +140,7 @@ h3 {
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
 
-/*
- * Full-bleed bar; only its contents are constrained. Previously this lived inside `.page` and
- * inherited its 960px cap, so the translucent background stopped short of the viewport edges and
- * the header read as a box floating on the page rather than as a bar fixed to the top.
- */
+/* Full-bleed bar; only its contents are constrained, so the background reaches the viewport edges. */
 .page-header {
   position: sticky;
   top: 0;
@@ -1711,10 +1707,7 @@ button.requirement-groups__trimmed {
   font-variant-numeric: tabular-nums;
 }
 
-/*
- * The header card and the tab bar below it replace what used to be a plain header plus three
- * stacked `<details>` — see the file-level comment on `ApplicationDetail` for why.
- */
+/* The detail page's header card. */
 .detail__header-card {
   display: flex;
   align-items: flex-start;
@@ -2256,13 +2249,9 @@ button.requirement-groups__trimmed {
   gap: 8px;
 }
 
-/* Lighter than the stage filters' own track: this one sits on a white card (`.analytics-controls`),
-   where the stage filters' full-strength `--stage-filter-bg` reads as too heavy/saturated a block
-   next to the card's white. Blending it toward `--surface` settles it into the card instead.
-   Sizing and overflow are deliberately absent here: `list-stage-filters` on the same element (see
-   `Analytics.tsx`) already owns both, and this app has exactly one correct answer for "how does
-   this six-pill row behave" — restating it here is how the two came to disagree in the first
-   place. */
+/* Lighter than the stage filters' own track: at full strength it is too heavy a block on the white
+   `.analytics-controls` card. Sizing and overflow come from `list-stage-filters` on the same element;
+   don't restate them here. */
 .analytics-segmented-filter {
   padding: 2px;
   border-radius: 8px;
@@ -2294,10 +2283,8 @@ button.requirement-groups__trimmed {
   text-transform: uppercase;
 }
 
-/* Saved and Gaps only, moving as one unit: whichever of the two rows above doesn't have room for
-   both keeps them together rather than splitting Gaps only onto a row of its own while Saved
-   stays put, which read as arbitrary rather than a deliberate two-region layout. Wraps internally,
-   as a last resort, if even this pair doesn't fit the width it's given. */
+/* Saved and Gaps only wrap as one unit rather than splitting across the two rows, and wrap internally
+   only when the pair itself doesn't fit. */
 .analytics-controls__secondary {
   display: flex;
   flex: 0 0 auto;
@@ -3056,14 +3043,8 @@ button.requirement-groups__trimmed {
   white-space: nowrap;
 }
 
-/* `--skills` and `--experience` are both "evidenced" — two different evidence *types*, not two
-   different verdicts — and share one color for it, `--bar`'s own success tint, rather than the
-   green/blue split they used to carry. That split gave the same underlying concept a third and
-   fourth hue beyond the one the summary strip above already spent on it (`--success`, in its
-   meters and its color legend), so a reader had four colors to reconcile for two possible
-   readings ("evidenced" or "not") instead of two. The badge text still tells skills and experience
-   apart; color no longer needs to. `--missing` already matched the strip's own red for "no
-   evidence" and is unchanged. */
+/* `--skills` and `--experience` are different kinds of evidence, not different verdicts, so they share
+   one colour and the badge text tells them apart. `--missing` matches the summary strip's red. */
 /* Pulled toward `--text` rather than used flat: `--success` is tuned to clear AA against a full
    `--surface`, and this badge sits on `--bar` — a 14% tint of that same green — where it only
    reaches ~3.4:1 at 11px/600. Mixing toward the theme's own text colour darkens it in light mode

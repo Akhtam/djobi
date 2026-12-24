@@ -44,7 +44,6 @@ export const FieldCategorySchema: z.ZodEnum<{
   'question',
   'unknown',
 ]);
-/** Inferred type of {@link FieldCategorySchema}. */
 export type FieldCategory = z.infer<typeof FieldCategorySchema>;
 
 /**
@@ -57,7 +56,6 @@ export const ElementRoleSchema: z.ZodEnum<{
   native: 'native';
   radiogroup: 'radiogroup';
 }> = z.enum(['native', 'combobox', 'radiogroup', 'checkboxgroup']);
-/** Inferred type of {@link ElementRoleSchema}. */
 export type ElementRole = z.infer<typeof ElementRoleSchema>;
 
 /**
@@ -78,7 +76,6 @@ export const FieldOptionSchema: z.ZodObject<
       "CSS selector for this choice's element, when one existed at detection time. Null for choices known only from an ATS API schema, or from a listbox that only mounts once opened — those fall back to label matching at fill time.",
     ),
 });
-/** Inferred type of {@link FieldOptionSchema}. */
 export type FieldOption = z.infer<typeof FieldOptionSchema>;
 
 /** One form field found on an ATS application page, classified by the content script. */
@@ -112,7 +109,6 @@ export const DetectedFieldSchema: z.ZodObject<
     .describe('Available choices for a select/combobox/radiogroup/checkboxgroup field'),
   elementRole: ElementRoleSchema.default('native'),
 });
-/** Inferred type of {@link DetectedFieldSchema}. */
 export type DetectedField = z.infer<typeof DetectedFieldSchema>;
 
 /**

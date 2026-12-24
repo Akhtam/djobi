@@ -77,7 +77,7 @@ markup and error policy.
 ### Where to start reading
 
 - Domain terms: `CONTEXT.md`. Deploy direction: `docs/adr/0001-cloudflare-single-worker.md` and
-  `docs/adr/0002-postgres-driver-for-local-dev.md`. Auth phases: `docs/multi-tenant-auth.md`.
+  `docs/adr/0002-postgres-driver-for-local-dev.md`. Unfinished work: `docs/open-work.md`.
 - Backend wiring: `apps/backend/src/app.ts` → `routes/llm.ts` → `llm/structuredCall.ts`.
 - Extension core: `background/applicationPipeline.ts`, `background/runClaim.ts`,
   `lib/run/status.ts`, `lib/messages.ts`.

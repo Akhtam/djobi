@@ -99,8 +99,7 @@ describe('httpBackendClient', () => {
   });
 
   it('renders the resume through the binary transport, not the JSON one', async () => {
-    // The signal goes with it: this is the Fill Step's model work, and forwarding it here is what
-    // makes the one route that used to be uncancellable cancellable.
+    // Forwarding the signal is what makes the Fill Step's render cancellable.
     const signal = new AbortController().signal;
     await httpBackendClient.renderResumePdf(profile, tailoredResume, signal);
 
@@ -243,11 +242,8 @@ describe('httpBackendClient', () => {
   });
 
   it('rejects an analysis whose tailored resume came back without its work experience', async () => {
-    // The failure this whole response-decoding change exists for. A model-written payload used to
-    // be cast to its return type unchecked, so a missing half arrived looking valid, was
-    // checkpointed onto the run, and surfaced two steps later as an empty PDF and a Keyword
-    // Coverage report that evidenced nothing — with nothing pointing back at the response that
-    // caused it.
+    // A model-written payload with a missing half must fail here. Cast unchecked, it would be
+    // checkpointed onto the run and surface two steps later as an empty PDF.
     respondWith({ jobInfo, tailoredResume: { skills: ['TypeScript'] }, answers: [] });
 
     await expect(httpBackendClient.analyzeApplication('a posting', profile, [])).rejects.toThrow();
@@ -468,11 +464,9 @@ describe('withSessionRecovery', () => {
   });
 
   /**
-   * The hazard the wrapped-method list exists to close: `withSessionRecovery` spreads the client,
-   * so a method left off that list is still present and callable — just unwrapped. That is neither
-   * a type error nor a failure in any other test, only a route that 401s where it should have
-   * adopted the dashboard session. The list is checked for exhaustiveness at compile time; this
-   * walks every method at runtime so the guarantee is visible here too.
+   * `withSessionRecovery` spreads the client, so a method left off its wrapped list is still
+   * callable, just without the retry. The list is checked for exhaustiveness at compile time; this
+   * also checks each method at runtime.
    */
   it('routes every method but signIn and signOut through retry, with none left unwrapped', async () => {
     const client = createFakeBackendClient();
