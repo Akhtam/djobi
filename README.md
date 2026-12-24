@@ -399,9 +399,10 @@ pnpm typecheck      # tsc across every package
 pnpm build          # the four workspace packages, then every app's own build
 pnpm format         # prettier --write .
 pnpm format:check   # prettier --check .
+pnpm lint           # eslint .
 ```
 
-CI (`.github/workflows/ci.yml`) runs `format:check`, `typecheck`, `build` and `test` on every pull
+CI (`.github/workflows/ci.yml`) runs `format:check`, `lint`, `typecheck`, `build` and `test` on every pull
 request and every push to `main`, on Linux — the host here is macOS, and a case-sensitive filesystem
 catches import-casing bugs that are invisible locally.
 

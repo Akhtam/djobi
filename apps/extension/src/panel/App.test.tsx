@@ -3,11 +3,10 @@
  * Tab. Each flow is tested in its own module.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { HttpError } from '../lib/callBackend';
 import { App } from './App';
 import {
-  JOB_DESCRIPTION,
   clickAnalyze,
   jobPageData,
   panelClient,

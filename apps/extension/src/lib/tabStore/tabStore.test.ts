@@ -1,4 +1,3 @@
-import type { JobInfo, TailoredResume } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChrome } from '../fakeChrome';
 import { enrichDetectedFields, getDetectedPage, reportDetectedPage } from './detectedPage';

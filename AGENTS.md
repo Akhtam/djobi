@@ -17,9 +17,12 @@ If a document and the code disagree, the code is right: fix the document in the 
 
 ## Commands
 
-`pnpm typecheck`, `pnpm test`, `pnpm format:check` and `pnpm build` are what CI runs. One package:
+CI runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check` and `pnpm build`. One package:
 `pnpm --filter backend test`. Run Prettier from the repo root; from inside a package it misses
 `.prettierignore` and rewrites captured fixtures.
+
+The root `typescript` is 6.x for ESLint only. Packages compile with their own 7.x, so typecheck through
+`pnpm typecheck`, not a root `tsc`.
 
 Workspace packages resolve to `dist/` in Node, `tsc` and production builds, and to source in Vite dev
 and Vitest. After editing `packages/*/src`, run `pnpm build:packages`; `tsx watch` does not rebuild

@@ -98,6 +98,7 @@ export function App({ client }: { client: BackendClient }) {
   useEffect(() => {
     loadProfile();
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node
       ++profileRequestRef.current;
     };
     // Profile bootstrap runs once; retries are explicit user actions.

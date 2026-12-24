@@ -16,7 +16,6 @@ import type { ClaimResult } from '../lib/messages';
 import {
   type PipelineFailure,
   type PipelineRunState,
-  type RunStep,
   startableFrom,
   STEP_STATUS,
 } from '../lib/run';

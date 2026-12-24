@@ -254,7 +254,7 @@ export function createFixtureDashboardClient(
       return mustFind(id).rawDescription;
     },
 
-    extractJob: (jobDescription) => {
+    extractJob: (_jobDescription) => {
       if (!hasSession) return unauthorized('/extract-job');
       const first = applications[0]?.jobInfo;
       return Promise.resolve(

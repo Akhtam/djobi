@@ -2,7 +2,6 @@ import { EXTRACTION_VERSION } from '@djobi/shared';
 import type {
   AnalyzeApplicationResponse,
   DetectedField,
-  JobInfo,
   Profile,
   QuestionForModel,
   QuestionAnswer,
@@ -37,7 +36,6 @@ import { jobInfo, profile, tailoredResume } from '../lib/testFixtures';
  */
 
 const JOB_URL = 'https://boards.greenhouse.io/acme/jobs/1';
-const EARLIER = '2026-07-02T10:00:00.000Z';
 const LATER = '2026-08-03T10:00:00.000Z';
 
 const questionField: DetectedField = {

@@ -16,7 +16,6 @@ import {
   useProfileWorkflow,
   type BulletListClassNames,
   type CheckboxFieldRenderer,
-  type CredentialItem,
   type FieldChrome,
   type FieldRenderer,
   type ListSectionChrome,

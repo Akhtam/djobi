@@ -152,7 +152,7 @@ export function SummaryField({
   profile: Profile;
   onChange: (next: Profile) => void;
 }): ReactElement {
-  const { Field, controlClassName } = chrome;
+  const { Field } = chrome;
   return (
     <Field id="summary" label="Summary" span2>
       <textarea

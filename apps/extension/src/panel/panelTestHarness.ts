@@ -2,13 +2,7 @@
  * The panel's test harness — one fake Chrome and one set of fixtures, shared by the shell's and the
  * Autofill Tab's tests. Not collected by vitest (no `.test.`) and not shipped.
  */
-import type {
-  DetectedField,
-  JobInfo,
-  Profile,
-  QuestionAnswer,
-  TailoredResume,
-} from '@djobi/shared';
+import type { DetectedField, Profile, QuestionAnswer } from '@djobi/shared';
 import { fireEvent, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import { productionDetection, type PipelineDeps } from '../background/applicationPipeline';
@@ -25,7 +19,6 @@ import { type FakeSessionStorage } from '../lib/fakeSessionStorage';
 import { TypedMessageEnvelopeSchema } from '../lib/messages';
 import type { DuplicateApplication } from '../lib/run';
 import { reportDetectedPage } from '../lib/tabStore/detectedPage';
-import { getPipelineRun } from '../lib/tabStore/pipelineRun';
 
 /** Re-exported so a panel test reaches for one module rather than two. */
 export { jobInfo, profile, tailoredResume };

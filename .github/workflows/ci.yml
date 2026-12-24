@@ -40,6 +40,27 @@ jobs:
 
       - run: pnpm format:check
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -105,19 +126,21 @@ jobs:
 
   check:
     if: always()
-    needs: [format, typecheck, build, test]
+    needs: [format, lint, typecheck, build, test]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
       - name: Verify all required jobs passed
         run: |
           echo "format: ${{ needs.format.result }}"
+          echo "lint: ${{ needs.lint.result }}"
           echo "typecheck: ${{ needs.typecheck.result }}"
           echo "build: ${{ needs.build.result }}"
           echo "test: ${{ needs.test.result }}"
 
           if [[
             "${{ needs.format.result }}" != "success" ||
+            "${{ needs.lint.result }}" != "success" ||
             "${{ needs.typecheck.result }}" != "success" ||
             "${{ needs.build.result }}" != "success" ||
             "${{ needs.test.result }}" != "success"

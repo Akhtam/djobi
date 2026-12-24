@@ -33,10 +33,9 @@ export function useRevealOnScroll(
   const boundsRef = useRef({ batchSize, total });
   boundsRef.current = { batchSize, total };
 
-  // Keyed on `resetKey` only: `batchSize` is a caller constant.
   useEffect(() => {
     setVisibleCount(batchSize);
-  }, [resetKey]);
+  }, [resetKey, batchSize]);
 
   useEffect(() => {
     if (!sentinelNode || !scrollNode) return;

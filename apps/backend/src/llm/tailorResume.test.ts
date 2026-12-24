@@ -1,7 +1,6 @@
 import { baseResumeOf, TailoredResumeSchema, type JobInfo, type Profile } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  generation,
   mockDoGenerate,
   modelCall,
   objectGeneration,
