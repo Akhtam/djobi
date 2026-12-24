@@ -49,7 +49,7 @@ flowchart LR
   end
 
   subgraph server["Local server + cloud"]
-    backend("Hono backend · 127.0.0.1:5391<br/>cors allowlist → json-only CSRF guard<br/>GET /healthz (public)<br/>/api/auth/* (Better Auth)<br/>requireAuth → userId<br/>POST /analyze /extract-job /tailor-resume /answer-*<br/>GET|POST /profile (+extract-resume)<br/>/applications CRUD, stage, notes<br/>POST /render-resume-pdf (@libpdf)<br/>onError → {error, code} JSON")
+    backend("Hono backend · 127.0.0.1:5391<br/>cors allowlist → json-only CSRF guard<br/>GET /healthz (public)<br/>/api/auth/* (Better Auth)<br/>requireAuth → userId<br/>POST /analyze /extract-job /answer-chat<br/>GET|POST /profile (+extract-resume)<br/>/applications CRUD, stage, notes<br/>POST /render-resume-pdf (@libpdf)<br/>onError → {error, code} JSON")
     llm("OpenRouter (one key)<br/>gemini-3.1-flash-lite → extractJob, extractResume<br/>claude-sonnet-5 → tailorResume, answerQuestions, answerChat<br/>data_collection: deny · 1 semantic retry")
     db[("Postgres<br/>drizzle node-postgres<br/>users · session/account<br/>profiles (jsonb) · applications")]
     atsApi("Public ATS APIs (called from service worker)<br/>boards-api.greenhouse.io<br/>api.smartrecruiters.com · *.workable.com<br/>→ required flags + real choice labels")
@@ -68,6 +68,7 @@ flowchart LR
   sw -. "GET schema" .-> atsApi
   backend -- "generateObject(zod)" --> llm
   backend --> db
+  options -- "Bearer" --> backend
 
   classDef page fill:#ffedd5,stroke:#f97316,stroke-width:1.5px,color:#7c2d12
   classDef worker fill:#fce7f3,stroke:#ec4899,stroke-width:1.5px,color:#831843
@@ -92,7 +93,7 @@ flowchart LR
   linkStyle 0 stroke:#f97316,stroke-width:2px
   linkStyle 1,2,4,6 stroke:#ec4899,stroke-width:2px
   linkStyle 3,5,12 stroke:#10b981,stroke-width:2px
-  linkStyle 7,8,9 stroke:#0ea5e9,stroke-width:2px
+  linkStyle 7,8,9,13 stroke:#0ea5e9,stroke-width:2px
   linkStyle 10,11 stroke:#f59e0b,stroke-width:2px
 ```
 

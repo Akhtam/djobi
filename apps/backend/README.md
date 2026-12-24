@@ -151,6 +151,7 @@ erDiagram
     uuid id PK
     text account_id
     text provider_id
+    text issuer "OIDC only, nullable"
     uuid user_id FK "cascade"
     text password
     text access_token "plus refresh/id tokens, scope"

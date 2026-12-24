@@ -264,8 +264,7 @@ export type AnalyzeApplicationProfile = z.infer<typeof AnalyzeApplicationProfile
 
 /**
  * Body of `POST /analyze`: the whole Analysis Step (extract Job Info, then tailor and answer in
- * parallel) in one round trip. `/extract-job` stays for the Log tab and dashboard; `/tailor-resume`
- * and `/answer-questions` remain only for older extension builds.
+ * parallel) in one round trip. The Log tab and dashboard only need `/extract-job`.
  *
  * `questions` is the extension's already-filtered, model-worthy subset.
  */
@@ -294,7 +293,7 @@ export const AnalyzeApplicationResponseSchema: z.ZodObject<
 > = z.object({
   jobInfo: JobInfoSchema,
   tailoredResume: TailoredResumeSchema,
-  /** In input-question order, the same output contract `answerQuestions` makes on its own route. */
+  /** In input-question order, as `answerQuestions` returns them. */
   answers: z.array(QuestionAnswerSchema),
 });
 export type AnalyzeApplicationResponse = z.infer<typeof AnalyzeApplicationResponseSchema>;

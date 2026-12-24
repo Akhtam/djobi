@@ -32,7 +32,7 @@ flowchart TB
   dash("apps/dashboard")
   backend("apps/backend")
 
-  http("@djobi/http-client<br/>createHttpTransport: json · binary · upload<br/>backendRoutes (routes both apps share)<br/>HttpError kinds: http · timeout · network · invalid-response<br/>90s default deadline · isUnauthorized · userMessage")
+  http("@djobi/http-client<br/>createHttpTransport: json · binary · upload<br/>backendRoutes (routes both apps share)<br/>HttpError kinds: http · timeout · network<br/>invalid-response · invalid-request<br/>90s default deadline · isUnauthorized · userMessage")
   editor("@djobi/profile-editor (React)<br/>useProfileDraft · useProfileWorkflow<br/>section inventory + section/field components<br/>list + bullet editing (★ starred bullets)")
   manualLog("@djobi/manual-log (React)<br/>useManualLogFlow<br/>extract + duplicate check → review → save")
   shared("@djobi/shared (zod)<br/>schemas · wire · detectedField<br/>jobKey · duplicateGuard · applicationPayload<br/>keywordCoverage · requirementEvidence · requirementImportance<br/>labelMatching · screeningAnswers · preparedAnswers<br/>bulletProvenance · httpUrl · resumeFileName · failureMessage")

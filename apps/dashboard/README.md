@@ -55,7 +55,7 @@ flowchart LR
 
   subgraph views["Lazy views (route → chunk)"]
     list("ApplicationsList<br/>#/ · search · stage · sort<br/>load more (20)<br/>NewApplication (@djobi/manual-log)")
-    detail("ApplicationDetail<br/>#/applications/:id<br/>StageSelect · NotesLog · AddNoteForm<br/>RequirementList · delete")
+    detail("ApplicationDetail<br/>#/applications/:id<br/>StageSelect · NotesLog · AddNoteForm<br/>PostingText · RequirementList · delete")
     analytics("Analytics<br/>#/analytics?range&stage<br/>keyword gaps · RequirementsPanel<br/>useRemoteProfile")
     profile("Profile<br/>#/profile<br/>@djobi/profile-editor · resume upload")
     auth("Login · SignUp<br/>#/login?from · #/signup<br/>/api/auth/sign-*")
@@ -63,6 +63,10 @@ flowchart LR
 
   shell -- "renders by route.name" --> views
   store --> list & detail & analytics
+  client -- "posting text, when its tab opens" --> detail
+  client -- "Profile" --> analytics & profile
+  client -- "extract job · duplicate check" --> list
+  client -- "sign in · sign up" --> auth
 
   classDef page fill:#ffedd5,stroke:#f97316,stroke-width:1.5px,color:#7c2d12
   classDef worker fill:#fce7f3,stroke:#ec4899,stroke-width:1.5px,color:#831843
