@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDetectedPage } from '../lib/tabStore/detectedPage';
+import { handleTabNavigation } from '../lib/tabStore/lifecycle';
 import { getJobContext } from '../lib/tabStore/jobContext';
 import { getPipelineRun, setPipelineRun } from '../lib/tabStore/pipelineRun';
 import { handleTypedMessage } from './router';
@@ -115,6 +116,23 @@ describe('handleTypedMessage', () => {
     } as chrome.runtime.MessageSender);
 
     expect(mockEnrichWithApiOracle).not.toHaveBeenCalled();
+  });
+
+  it("scopes a reported form to the tab's url, not the frame's, so a host route change can keep it", async () => {
+    mockEnrichWithApiOracle.mockResolvedValue([]);
+
+    handleTypedMessage({ type: 'REPORT_JOB_PAGE', fields: [] }, {
+      tab: { id: 7, url: 'https://careers.acme.com/jobs/1' },
+      frameId: 3,
+      url: 'https://job-boards.greenhouse.io/acme/jobs/8080711',
+    } as chrome.runtime.MessageSender);
+    await vi.waitFor(async () => expect(await getDetectedPage(7)).not.toBeNull());
+
+    await handleTabNavigation(7, 'https://careers.acme.com/jobs/1#apply');
+    expect(await getDetectedPage(7)).not.toBeNull();
+
+    await handleTabNavigation(7, 'https://careers.acme.com/jobs/2');
+    expect(await getDetectedPage(7)).toBeNull();
   });
 
   it("gives the oracle the sending frame's url, not the tab's — an ATS form is usually an iframe on a company careers domain", async () => {

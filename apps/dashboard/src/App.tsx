@@ -311,6 +311,8 @@ function DashboardApp({ client }: { client: DashboardClient }) {
                   onAddNote={addNote}
                   onDeleteNote={(id, noteId) => void deleteNote(id, noteId)}
                   onDeleteApplication={(id) => void handleDeleteApplication(id)}
+                  getPostingText={client.getPostingText}
+                  onUnauthorized={handleUnauthorized}
                 />
               ) : (
                 <p className="empty-state">

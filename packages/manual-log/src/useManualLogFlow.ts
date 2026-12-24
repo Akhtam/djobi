@@ -30,7 +30,7 @@ export interface ManualLogReview {
   duplicate: DuplicateApplication | null;
   /**
    * Generated per successful extraction and reused on every save retry, so a resend after a
-   * timeout updates the same row.
+   * timeout updates the same row — with whatever the candidate has since corrected.
    */
   idempotencyKey: string;
   /**

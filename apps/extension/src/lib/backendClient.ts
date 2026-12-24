@@ -74,7 +74,7 @@ export interface BackendClient extends Pick<
   ): Promise<ArrayBuffer>;
   /**
    * `idempotencyKey` must be the same across retries of one save (the pipeline uses the run id, the
-   * Log tab one key per extraction), so a resend after a timeout returns the same row.
+   * Log tab one key per extraction), so a resend after a timeout saves onto the same row.
    */
   saveApplication(
     payload: NewApplicationRequest,

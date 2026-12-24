@@ -348,6 +348,69 @@ function warnOnUnpairedOptions(scanned: DetectedField[], carried: DetectedField[
 /** Greenhouse first — the one confirmed live. A given URL only ever matches one of these. */
 const ORACLES: readonly AtsOracle[] = [greenhouse, smartRecruiters, workable];
 
+/** How long one schema request may take before the DOM scan is used as it stands. */
+const SCHEMA_TIMEOUT_MS = 10_000;
+
+/** A form re-reports many times while a candidate fills it in; its schema rarely changes. */
+const SCHEMA_TTL_MS = 10 * 60_000;
+
+/** Postings remembered at once; the oldest is forgotten first. */
+const MAX_CACHED_SCHEMAS = 20;
+
+type Patches = Map<string, QuestionPatch>;
+
+/**
+ * Schemas by request URL, in flight included, so reports sharing a posting share one request. Keyed
+ * by the `fetch` that loaded them, so one test's stub never answers for another's.
+ */
+const schemaCaches = new WeakMap<
+  typeof fetch,
+  Map<string, { loadedAt: number; patches: Promise<Patches | null> }>
+>();
+
+/**
+ * One schema as patches, or `null` when the platform answered that there is none (4xx — typically
+ * a wrongly guessed Board Token, remembered so it isn't asked again). Rejects on anything that
+ * might succeed later.
+ */
+async function loadPatches(
+  oracle: AtsOracle,
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<Patches | null> {
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(SCHEMA_TIMEOUT_MS) });
+  if (!res.ok) {
+    console.warn(`[djobi] ${oracle.name} oracle: schema request failed (${res.status})`);
+    // 408/429 are the two 4xx that mean "later", not "no".
+    if (res.status >= 500 || res.status === 408 || res.status === 429)
+      throw new Error(`schema request failed (${res.status})`);
+    return null;
+  }
+  return oracle.patches(await res.json());
+}
+
+/** {@link loadPatches} through the cache. A rejected load is forgotten, so the next report retries. */
+function cachedPatches(
+  oracle: AtsOracle,
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<Patches | null> {
+  const cache = schemaCaches.get(fetchImpl) ?? new Map();
+  schemaCaches.set(fetchImpl, cache);
+
+  const cached = cache.get(url);
+  if (cached && Date.now() - cached.loadedAt < SCHEMA_TTL_MS) return cached.patches;
+
+  const entry = { loadedAt: Date.now(), patches: loadPatches(oracle, url, fetchImpl) };
+  cache.delete(url);
+  cache.set(url, entry);
+  if (cache.size > MAX_CACHED_SCHEMAS) cache.delete(cache.keys().next().value!);
+  entry.patches.catch(() => {
+    if (cache.get(url) === entry) cache.delete(url);
+  });
+  return entry.patches;
+}
+
 /**
  * Improves `fields` with whichever platform recognizes `url`; unchanged if none does or anything
  * fails. Runs in the service worker so the page's CSP and CORS don't apply.
@@ -362,13 +425,9 @@ export async function enrichWithApiOracle(
     if (!request) continue;
 
     try {
-      const res = await fetchImpl(request.url);
-      if (!res.ok) {
-        console.warn(`[djobi] ${oracle.name} oracle: schema request failed (${res.status})`);
-        return fields;
-      }
+      const patches = await cachedPatches(oracle, request.url, fetchImpl);
+      if (!patches) return fields;
 
-      const patches = oracle.patches(await res.json());
       const { fields: patched, matched } = applyPatches(fields, patches);
 
       // Questions came back but none matched a field: the two sides word them differently, and

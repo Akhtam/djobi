@@ -23,10 +23,15 @@ import {
 export interface DetectedFrame {
   data: JobPageData;
   /**
-   * Incremented per report, so a slow enrichment can tell it was superseded. A counter, not a
-   * timestamp: two reports can share a millisecond.
+   * Unique per report, so a slow enrichment can tell it was superseded. Not a counter: dropping a
+   * frame would restart it, and an old document's enrichment could then match a new report.
    */
-  revision: number;
+  revision: string;
+  /**
+   * The tab's URL when this was reported (not the frame's own), so a route change can tell whether
+   * the form still belongs to the job being shown. Absent on entries from older builds.
+   */
+  pageUrl?: string | undefined;
 }
 
 interface TabState {
@@ -112,7 +117,12 @@ export async function read(tabId: number): Promise<TabState> {
   };
 }
 
+/** Stores a tab's entry; one with nothing left in it is removed rather than kept empty. */
 export async function write(tabId: number, state: TabState): Promise<void> {
+  if (!state.run && !state.jobContext && Object.keys(state.frames).length === 0) {
+    await chrome.storage.session.remove(storageKey(tabId));
+    return;
+  }
   await chrome.storage.session.set({ [storageKey(tabId)]: state });
 }
 

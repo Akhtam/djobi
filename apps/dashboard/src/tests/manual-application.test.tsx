@@ -119,10 +119,11 @@ describe('log application', () => {
     await user.click(await within(dialog).findByRole('button', { name: 'Log application' }));
 
     expect(screen.queryByRole('dialog', { name: 'Log an application' })).not.toBeInTheDocument();
-    expect((await client.listApplications())[0]).toMatchObject({
-      jobUrl: 'https://example.com/jobs/original',
-      rawDescription: 'Original description, sent to the model.',
-    });
+    const [saved] = await client.listApplications();
+    expect(saved).toMatchObject({ jobUrl: 'https://example.com/jobs/original' });
+    await expect(client.getPostingText(saved!.id)).resolves.toBe(
+      'Original description, sent to the model.',
+    );
   });
 
   it('explains that a base profile is required before logging', async () => {

@@ -18,6 +18,14 @@ const SHARED_SESSION_ORIGINS = [EXTENSION_BACKEND_ORIGIN, ...DASHBOARD_DEV_ORIGI
  */
 const SESSION_COOKIE_NAME = 'better-auth.session_token';
 
+/**
+ * The cookie's name on `url`: Better Auth prepends `__Secure-` when it is served over https, and
+ * reads only that name back.
+ */
+function sessionCookieName(url: string): string {
+  return url.startsWith('https://') ? `__Secure-${SESSION_COOKIE_NAME}` : SESSION_COOKIE_NAME;
+}
+
 /** Matches `auth.ts`'s `session.expiresIn` (7 days) — how long a cookie this writes should live. */
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
@@ -46,7 +54,7 @@ function hasCookiesApi(): boolean {
 export async function getSharedSessionToken(): Promise<string | undefined> {
   if (!hasCookiesApi()) return undefined;
   for (const url of SHARED_SESSION_ORIGINS) {
-    const cookie = await chrome.cookies.get({ url, name: SESSION_COOKIE_NAME });
+    const cookie = await chrome.cookies.get({ url, name: sessionCookieName(url) });
     if (cookie) return decodeCookieValue(cookie.value);
   }
   return undefined;
@@ -67,7 +75,7 @@ export async function setSharedSessionToken(token: string): Promise<void> {
       const secure = url.startsWith('https://');
       return chrome.cookies.set({
         url,
-        name: SESSION_COOKIE_NAME,
+        name: sessionCookieName(url),
         value: encodeURIComponent(token),
         path: '/',
         httpOnly: true,
@@ -86,6 +94,8 @@ export async function setSharedSessionToken(token: string): Promise<void> {
 export async function clearSharedSessionToken(): Promise<void> {
   if (!hasCookiesApi()) return;
   await Promise.allSettled(
-    SHARED_SESSION_ORIGINS.map((url) => chrome.cookies.remove({ url, name: SESSION_COOKIE_NAME })),
+    SHARED_SESSION_ORIGINS.map((url) =>
+      chrome.cookies.remove({ url, name: sessionCookieName(url) }),
+    ),
   );
 }

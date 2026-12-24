@@ -42,7 +42,7 @@ export async function handleTypedMessage(
       const url = sender.url ?? sender.tab?.url;
 
       // `detectedFields.ts` owns store-then-enrich, including making a run wait for the oracle.
-      return recordReport(tabId, frameId, message.fields, url);
+      return recordReport(tabId, frameId, message.fields, url, sender.tab?.url ?? url);
     }
 
     case 'START_ANALYSIS':

@@ -891,6 +891,22 @@ export const ApplicationSchema: z.ZodObject<
 export type Application = z.infer<typeof ApplicationSchema>;
 
 /**
+ * One row of `GET /applications`: everything an index view reads. Leaves out the posting text, which
+ * dwarfs the rest and is shown for one Application at a time (`GET /applications/:id`), and two
+ * provenance fields no list reads. Omitted rather than nulled: `null` already means "never recorded".
+ */
+export const ApplicationListItemSchema: z.ZodObject<
+  Omit<typeof ApplicationSchema.shape, 'rawDescription' | 'extractionVersion' | 'bulletProvenance'>,
+  z.core.$strip
+> = ApplicationSchema.omit({
+  rawDescription: true,
+  extractionVersion: true,
+  bulletProvenance: true,
+});
+/** Inferred type of {@link ApplicationListItemSchema}. */
+export type ApplicationListItem = z.infer<typeof ApplicationListItemSchema>;
+
+/**
  * `POST /applications` body: {@link ApplicationSchema} minus `id`/`createdAt`. `stage` and
  * `notes` must stay defaulted — the extension's save posts neither.
  */

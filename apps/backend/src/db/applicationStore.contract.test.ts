@@ -140,25 +140,123 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
     expect(await store.byId(USER_A, '00000000-0000-4000-8000-0000000000ff')).toBeNull();
   });
 
-  it('a repeated idempotency key returns the row the first create wrote, not a second one', async () => {
-    const first = await store.create(
+  describe('a repeated idempotency key', () => {
+    it('writes no second row, and saves what the candidate changed before retrying', async () => {
+      const first = await store.create(
+        USER_A,
+        newApplication({ company: 'First attempt', rawDescription: 'Old text' }),
+        'retry-key',
+      );
+      const second = await store.create(
+        USER_A,
+        newApplication({ company: 'Corrected', rawDescription: 'New text' }),
+        'retry-key',
+      );
+
+      expect(second.id).toBe(first.id);
+      expect(second.application).toMatchObject({ company: 'Corrected' });
+      expect((await store.list(USER_A)).map((row) => row.id)).toEqual([first.id]);
+      expect(await store.byId(USER_A, first.id)).toMatchObject({
+        company: 'Corrected',
+        rawDescription: 'New text',
+      });
+    });
+
+    it('changes nothing when the retry is identical', async () => {
+      const first = await store.create(USER_A, newApplication(), 'retry-key');
+      const second = await store.create(USER_A, newApplication(), 'retry-key');
+
+      expect(second).toEqual(first);
+    });
+
+    it('leaves stage, notes, source and createdAt as the record has them', async () => {
+      const { id } = await store.create(USER_A, newApplication({ source: 'manual' }), 'retry-key');
+      await store.setStage(USER_A, id, 'onsite');
+      await store.appendNote(USER_A, id, { category: 'general', text: 'Kept' });
+      const before = (await store.byId(USER_A, id))!;
+      await afterAMoment();
+
+      await store.create(
+        USER_A,
+        newApplication({ company: 'Corrected', source: 'autofill', stage: 'applied', notes: [] }),
+        'retry-key',
+      );
+
+      expect(await store.byId(USER_A, id)).toEqual({ ...before, company: 'Corrected' });
+    });
+
+    it('re-derives the job key, so the guard matches the corrected url', async () => {
+      await store.create(
+        USER_A,
+        newApplication({ jobUrl: 'https://example.com/jobs/1' }),
+        'retry-key',
+      );
+      await store.create(
+        USER_A,
+        newApplication({ jobUrl: 'https://example.com/jobs/42' }),
+        'retry-key',
+      );
+
+      const count = async (url: string) => (await store.duplicateSummary(USER_A, url)).count;
+      expect(await count('https://example.com/jobs/42?utm_source=x')).toBe(1);
+      expect(await count('https://example.com/jobs/1')).toBe(0);
+    });
+
+    it("never touches another user's row under the same key", async () => {
+      const mine = await store.create(USER_A, newApplication({ company: 'Mine' }), 'shared-key');
+      const theirs = await store.create(
+        USER_B,
+        newApplication({ company: 'Theirs' }),
+        'shared-key',
+      );
+
+      expect(theirs.id).not.toBe(mine.id);
+      expect(await store.byId(USER_A, mine.id)).toMatchObject({ company: 'Mine' });
+    });
+  });
+
+  it('lists without the fields only one Application at a time shows, which byId still has', async () => {
+    const { id } = await store.create(
       USER_A,
-      newApplication({ company: 'First attempt' }),
-      'retry-key',
-    );
-    const second = await store.create(
-      USER_A,
-      // A resend after a lost response carries the same payload it sent the first time — this
-      // deliberately varies it anyway, so the test fails loudly if a same-keyed retry ever
-      // overwrote the stored row instead of just handing it back unchanged.
-      newApplication({ company: 'Resent attempt' }),
-      'retry-key',
+      newApplication({ rawDescription: 'The whole posting', extractionVersion: 'v1' }),
     );
 
-    expect(second).toEqual(first);
-    expect((await store.list(USER_A)).map((row) => row.id)).toEqual([first.id]);
-    expect((await store.byId(USER_A, first.id))?.company).toBe('First attempt');
+    const [listed] = await store.list(USER_A);
+
+    expect(listed).toMatchObject({ id, company: 'Acme', jobInfo: JOB_INFO });
+    for (const field of ['rawDescription', 'extractionVersion', 'bulletProvenance'])
+      expect(listed).not.toHaveProperty(field);
+    expect(await store.byId(USER_A, id)).toMatchObject({
+      rawDescription: 'The whole posting',
+      extractionVersion: 'v1',
+    });
   });
+
+  /** Ids come straight from URLs, and Postgres raises on comparing its uuid column with one of these. */
+  describe.each(['not-a-uuid', '1', '00000000-0000-4000-8000-00000000000', "' OR 1=1 --"])(
+    'an id no row could have (%s)',
+    (id) => {
+      it.each([
+        ['byId', () => store.byId(USER_A, id)],
+        ['setStage', () => store.setStage(USER_A, id, 'rejected')],
+        ['appendNote', () => store.appendNote(USER_A, id, { category: 'general', text: 'x' })],
+        ['deleteNote', () => store.deleteNote(USER_A, id, 'some-note')],
+        ['deleteApplication', () => store.deleteApplication(USER_A, id)],
+        [
+          'replaceSnapshot',
+          () => {
+            const { source: _s, stage: _g, notes: _n, ...snapshot } = newApplication();
+            return store.replaceSnapshot(USER_A, id, snapshot);
+          },
+        ],
+      ])('%s answers null, as for any missing row', async (_method, call) => {
+        await store.create(USER_A, newApplication());
+
+        await expect(call()).resolves.toBeNull();
+        expect(await store.list(USER_A)).toHaveLength(1);
+      });
+    },
+  );
 
   it('two keyless creates never collide, matching a caller with nothing to retry', async () => {
     const first = await store.create(USER_A, newApplication({ company: 'First' }));
@@ -553,7 +651,7 @@ describe('inMemoryApplicationStore', () => {
 
     const store = inMemoryApplicationStore([{ userId: USER_A, application: seeded }]);
 
-    expect(await store.list(USER_A)).toEqual([seeded]);
+    expect((await store.list(USER_A)).map((row) => row.id)).toEqual(['seed-1']);
     expect(await store.byId(USER_A, 'seed-1')).toEqual(seeded);
   });
 });

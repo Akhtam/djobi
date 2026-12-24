@@ -1,16 +1,17 @@
 /**
  * One application: a header card (identity, posting link, stage) and tabs for job info, the posting
- * text (`rawDescription`), the resume sent, drafted answers with per-requirement verdicts
+ * text (`PostingText`, loaded when opened), the resume sent, drafted answers with per-requirement verdicts
  * (`RequirementList`), and notes. Tabs rather than stacked sections, since they're read one at a
  * time.
  *
  * Nothing here edits the resume or answers; that's the run's review surface in the extension.
  */
-import { useState } from 'react';
-import type { Application, ApplicationStage, NewNote } from '@djobi/shared';
+import { useCallback, useState } from 'react';
+import type { ApplicationListItem, ApplicationStage, NewNote } from '@djobi/shared';
 import { AddNoteForm } from '../components/AddNoteForm';
 import { NotesLog } from '../components/NotesLog';
 import { PostingLink } from '../components/PostingLink';
+import { PostingText } from '../components/PostingText';
 import { RequirementList } from '../components/RequirementList';
 import { StageSelect } from '../components/StageSelect';
 import { evidenceByRequirement } from '../lib/analytics';
@@ -33,8 +34,10 @@ export function ApplicationDetail({
   onAddNote,
   onDeleteNote,
   onDeleteApplication,
+  getPostingText,
+  onUnauthorized,
 }: {
-  application: Application;
+  application: ApplicationListItem;
   /**
    * Where the back link returns (the index route as the user left it, filters included). Supplied
    * by `App`, which knows which index route rendered last.
@@ -48,6 +51,9 @@ export function ApplicationDetail({
    * Delete yes, edit no — like notes.
    */
   onDeleteApplication: (id: string) => void;
+  /** Fetches the one field the shared list leaves out; `null` if none was kept. */
+  getPostingText: (id: string) => Promise<string | null>;
+  onUnauthorized: () => void;
 }) {
   const { jobInfo, tailoredResume, answers } = application;
   // A manually logged application stores the base profile in `tailoredResume` (see `baseResumeOf`),
@@ -56,6 +62,11 @@ export function ApplicationDetail({
   const companyName = [application.company, jobInfo.team, jobInfo.location]
     .filter(Boolean)
     .join(' · ');
+
+  const loadPostingText = useCallback(
+    () => getPostingText(application.id),
+    [getPostingText, application.id],
+  );
 
   const [activeTab, setActiveTab] = useState<DetailTab>('jobinfo');
   // Only one drafted answer open at a time, mirroring the mock's accordion: these are read-once
@@ -190,21 +201,12 @@ export function ApplicationDetail({
             <h2>Posting as analyzed</h2>
           </div>
           <div className="detail__panel-body">
-            {application.rawDescription ? (
-              <>
-                <p className="empty-hint">
-                  The text the Analysis Step was given{' '}
-                  {loggedManually ? 'when you logged this' : 'for this run'} — not the live page,
-                  which may have changed or been taken down since.
-                </p>
-                <pre className="posting-text">{application.rawDescription}</pre>
-              </>
-            ) : (
-              <p className="empty-hint">
-                This one was saved before the posting text was kept, so there is no copy of it here.
-                The posting link above is all there is — and it may not outlive the role.
-              </p>
-            )}
+            <PostingText
+              key={application.id}
+              load={loadPostingText}
+              loggedManually={loggedManually}
+              onUnauthorized={onUnauthorized}
+            />
           </div>
         </section>
       )}

@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 
 type ActivatedListener = (info: chrome.tabs.OnActivatedInfo) => void;
 type UpdatedListener = (tabId: number, changeInfo: chrome.tabs.OnUpdatedInfo) => void;
+type CommittedListener = (details: { tabId: number; frameId: number }) => void;
 type RemovedListener = (tabId: number) => void;
 
 export interface FakeChromeOptions {
@@ -31,6 +32,8 @@ export interface FakeChrome {
   activate: (tabId: number) => void;
   /** Fires `chrome.tabs.onUpdated` with a URL change — a navigation within one tab. */
   navigate: (tabId: number, url: string) => void;
+  /** Fires `chrome.webNavigation.onCommitted` — a frame's document being replaced. */
+  replaceDocument: (tabId: number, frameId?: number) => void;
   /** Fires `chrome.tabs.onRemoved` — the tab being closed, which invalidates its stored state. */
   closeTab: (tabId: number) => void;
   /** Seeds the cookie `chrome.cookies.get` returns for `name` (for `sharedSessionCookie.ts`). */
@@ -42,6 +45,7 @@ export function fakeChrome(options: FakeChromeOptions = {}): FakeChrome {
   const activated: ActivatedListener[] = [];
   const updated: UpdatedListener[] = [];
   const removed: RemovedListener[] = [];
+  const committed: CommittedListener[] = [];
   const tabsById = new Map<number, { id: number; url?: string }>();
 
   const active = options.tab === undefined ? { id: 1, url: undefined } : options.tab;
@@ -90,6 +94,11 @@ export function fakeChrome(options: FakeChromeOptions = {}): FakeChrome {
         }),
       },
     },
+    webNavigation: {
+      onCommitted: {
+        addListener: vi.fn((listener: CommittedListener) => committed.push(listener)),
+      },
+    },
     runtime: {
       sendMessage,
       openOptionsPage,
@@ -131,6 +140,8 @@ export function fakeChrome(options: FakeChromeOptions = {}): FakeChrome {
     activate: (tabId) => [...activated].forEach((listener) => listener({ tabId, windowId: 1 })),
     navigate: (tabId, url) =>
       [...updated].forEach((listener) => listener(tabId, { url } as chrome.tabs.OnUpdatedInfo)),
+    replaceDocument: (tabId, frameId = 0) =>
+      [...committed].forEach((listener) => listener({ tabId, frameId })),
     closeTab: (tabId) => [...removed].forEach((listener) => listener(tabId)),
   };
 }

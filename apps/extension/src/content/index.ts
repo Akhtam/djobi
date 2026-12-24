@@ -5,7 +5,7 @@
  */
 import { notify, type ContentCommandMessage, type JobPageData } from '../lib/messages';
 import { detectFields } from './detectFields';
-import { watchForJobApplicationPage } from './detect';
+import { isJobApplicationPage, watchForJobApplicationPage } from './detect';
 import { fillPage } from './fillForm';
 import { armSubmitWatch } from './submitWatch';
 import { showSavedToast } from './savedToast';
@@ -19,7 +19,7 @@ function scan(): JobPageData {
 }
 
 /**
- * The last payload sent, so unrelated DOM changes don't re-send an identical report — each report
+ * The last report sent (route and fields), so unrelated DOM changes don't re-send an identical report — each report
  * bumps the frame's revision and would cancel in-flight API enrichment.
  */
 let lastReported: string | null = null;
@@ -39,7 +39,9 @@ function report(): void {
   if (orphaned) return;
 
   const data = scan();
-  const payload = JSON.stringify(data);
+  // The route is part of what was reported: the worker drops a form when the tab moves to another
+  // job, and two postings on one board often have identical forms.
+  const payload = JSON.stringify([window.location.href, data]);
   if (payload === lastReported) return;
 
   try {
@@ -60,6 +62,17 @@ stopWatching = watchForJobApplicationPage(document, report);
 if (orphaned) stopWatching();
 
 /**
+ * Back/forward can restore this document from Chrome's cache with this script still running. The
+ * worker dropped the form when the tab left it, so it's reported again even though nothing changed.
+ */
+function reportRestoredPage(event: PageTransitionEvent): void {
+  if (!event.persisted) return;
+  lastReported = null;
+  if (isJobApplicationPage(document)) report();
+}
+window.addEventListener('pageshow', reportRestoredPage);
+
+/**
  * The previous fill's submission watcher. A re-fill re-arms it, and a new run must not leave one
  * reporting the old run's id.
  */
@@ -71,6 +84,7 @@ let stopSubmitWatch: (() => void) | null = null;
  */
 export function stopReporting(): void {
   stopWatching?.();
+  window.removeEventListener('pageshow', reportRestoredPage);
   stopSubmitWatch?.();
   stopSubmitWatch = null;
 }

@@ -87,24 +87,24 @@ own responses, and a Hono `HTTPException` (none is thrown by this app today) is 
 
 ### Route surface
 
-| Route                                                                    | Kind | Model / store                                       | Called by                                                          |
-| ------------------------------------------------------------------------ | ---- | --------------------------------------------------- | ------------------------------------------------------------------ |
-| `POST /analyze`                                                          | LLM  | flash-lite, then sonnet-5 ×2 in parallel            | extension Analysis Step                                            |
-| `POST /extract-job`                                                      | LLM  | gemini-3.1-flash-lite · 4096 tok                    | extension Log tab, dashboard New Application                       |
-| `POST /answer-chat`                                                      | LLM  | claude-sonnet-5 · 4096 tok                          | extension Ask tab                                                  |
-| `POST /profile/extract-resume`                                           | LLM  | unpdf → flash-lite · 4096 tok · 5 MB cap            | extension options page, dashboard Profile                          |
-| `GET`/`POST /profile`                                                    | DB   | profiles upsert on `user_id`                        | extension panel, options, Save Step; dashboard                     |
-| `GET /applications`                                                      | DB   | `list`                                              | dashboard                                                          |
-| `GET /applications?jobUrl=…&response=compact`                            | DB   | `duplicateSummary` by `job_key` (+ exact `job_url`) | Duplicate Guard: Analysis Step, Log tab, dashboard New Application |
-| `GET /applications/:id`                                                  | DB   | `byId`                                              | no current client                                                  |
-| `POST /applications` (+ `idempotency-key`)                               | DB   | `ON CONFLICT (user_id, idempotency_key)`            | Save Step, Log tab, dashboard New Application                      |
-| `PATCH /applications/:id`                                                | DB   | `replaceSnapshot` (keeps stage, notes, source)      | Save Step re-save                                                  |
-| `PATCH /applications/:id/stage`                                          | DB   | `setStage`                                          | dashboard                                                          |
-| `POST /applications/:id/notes`, `DELETE /applications/:id/notes/:noteId` | DB   | `appendNote` / `deleteNote`                         | dashboard                                                          |
-| `DELETE /applications/:id`                                               | DB   | `deleteApplication`                                 | dashboard                                                          |
-| `POST /render-resume-pdf`                                                | PDF  | `@libpdf/core`                                      | Fill Step, panel resume preview                                    |
-| `GET /healthz`                                                           | —    | `{ ok: true }`                                      | Docker Compose healthcheck                                         |
-| `* /api/auth/*`                                                          | auth | Better Auth                                         | dashboard and extension sign-in/up/out                             |
+| Route                                                                    | Kind | Model / store                                                  | Called by                                                          |
+| ------------------------------------------------------------------------ | ---- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `POST /analyze`                                                          | LLM  | flash-lite, then sonnet-5 ×2 in parallel                       | extension Analysis Step                                            |
+| `POST /extract-job`                                                      | LLM  | gemini-3.1-flash-lite · 4096 tok                               | extension Log tab, dashboard New Application                       |
+| `POST /answer-chat`                                                      | LLM  | claude-sonnet-5 · 4096 tok                                     | extension Ask tab                                                  |
+| `POST /profile/extract-resume`                                           | LLM  | unpdf → flash-lite · 4096 tok · 5 MB cap                       | extension options page, dashboard Profile                          |
+| `GET`/`POST /profile`                                                    | DB   | profiles upsert on `user_id`                                   | extension panel, options, Save Step; dashboard                     |
+| `GET /applications`                                                      | DB   | `list` (no posting text)                                       | dashboard                                                          |
+| `GET /applications?jobUrl=…&response=compact`                            | DB   | `duplicateSummary` by `job_key` (+ exact `job_url`)            | Duplicate Guard: Analysis Step, Log tab, dashboard New Application |
+| `GET /applications/:id`                                                  | DB   | `byId`                                                         | dashboard Posting tab                                              |
+| `POST /applications` (+ `idempotency-key`)                               | DB   | `ON CONFLICT (user_id, idempotency_key)` re-saves the snapshot | Save Step, Log tab, dashboard New Application                      |
+| `PATCH /applications/:id`                                                | DB   | `replaceSnapshot` (keeps stage, notes, source)                 | Save Step re-save                                                  |
+| `PATCH /applications/:id/stage`                                          | DB   | `setStage`                                                     | dashboard                                                          |
+| `POST /applications/:id/notes`, `DELETE /applications/:id/notes/:noteId` | DB   | `appendNote` / `deleteNote`                                    | dashboard                                                          |
+| `DELETE /applications/:id`                                               | DB   | `deleteApplication`                                            | dashboard                                                          |
+| `POST /render-resume-pdf`                                                | PDF  | `@libpdf/core`                                                 | Fill Step, panel resume preview                                    |
+| `GET /healthz`                                                           | —    | `{ ok: true }`                                                 | Docker Compose healthcheck                                         |
+| `* /api/auth/*`                                                          | auth | Better Auth                                                    | dashboard and extension sign-in/up/out                             |
 
 ## Data model
 

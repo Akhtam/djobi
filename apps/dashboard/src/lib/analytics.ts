@@ -1,13 +1,13 @@
 /**
  * Pure aggregation over the candidate's saved Applications for the Analytics view — a retrospective
- * gap analysis. Plain functions over an already-filtered `Application[]`: no fetch, no React, and
+ * gap analysis. Plain functions over an already-filtered `ApplicationListItem[]`: no fetch, no React, and
  * no clock (`rangeStart` takes `today`).
  */
 import {
   baseResumeOf,
   keywordCoverage,
   normalizeKeyword,
-  type Application,
+  type ApplicationListItem,
   type ApplicationStage,
   type CoverageVerdict,
   type KeywordCategory,
@@ -73,7 +73,7 @@ export interface KeywordFrequencyRow {
  * Every extracted keyword grouped by {@link normalizeKeyword}, sorted by count then alphabetically.
  * **Counts postings, not mentions**: each application contributes a term at most once.
  */
-export function keywordFrequency(applications: Application[]): KeywordFrequencyRow[] {
+export function keywordFrequency(applications: ApplicationListItem[]): KeywordFrequencyRow[] {
   const termCounts = new Map<string, Map<string, number>>();
   const categoryCounts = new Map<string, Map<KeywordCategory, number>>();
   const postingCounts = new Map<string, number>();
@@ -119,7 +119,7 @@ export interface RequirementKindCounts extends Record<RequirementKind, number> {
   total: number;
 }
 
-export function requirementKindCounts(applications: Application[]): RequirementKindCounts {
+export function requirementKindCounts(applications: ApplicationListItem[]): RequirementKindCounts {
   const counts: RequirementKindCounts = { required: 0, preferred: 0, unspecified: 0, total: 0 };
   for (const application of applications) {
     for (const requirement of application.jobInfo.requirements) {
@@ -143,7 +143,7 @@ export interface RequirementImportanceCounts extends Record<RequirementImportanc
 }
 
 export function requirementImportanceCounts(
-  applications: Application[],
+  applications: ApplicationListItem[],
 ): RequirementImportanceCounts {
   const counts: RequirementImportanceCounts = {
     critical: 0,
@@ -197,7 +197,9 @@ export interface YearsOfExperienceCount {
  * The years threshold one requirement states: the structured field, else (for older rows) a number
  * like "3+ years" in its text. At most one value per requirement.
  */
-function statedYears(requirement: Application['jobInfo']['requirements'][number]): number[] {
+function statedYears(
+  requirement: ApplicationListItem['jobInfo']['requirements'][number],
+): number[] {
   if (requirement.yearsOfExperience !== null) return [requirement.yearsOfExperience];
 
   const pattern =
@@ -211,7 +213,7 @@ function statedYears(requirement: Application['jobInfo']['requirements'][number]
  * excluded, not bucketed.
  */
 export function yearsOfExperienceDistribution(
-  applications: Application[],
+  applications: ApplicationListItem[],
 ): YearsOfExperienceCount[] {
   const counts = new Map<number, number>();
   for (const application of applications) {
@@ -265,7 +267,7 @@ export interface ResponseRate {
  * How often applications came back. **Pending ones are excluded from the denominator** — otherwise
  * recent applications would drag the rate down; `pending` is reported alongside.
  */
-export function responseRate(applications: Application[]): ResponseRate {
+export function responseRate(applications: ApplicationListItem[]): ResponseRate {
   let responded = 0;
   let noResponse = 0;
   let pending = 0;
@@ -301,7 +303,9 @@ export interface RequirementEvidenceRollup extends Record<RequirementEvidenceVer
   unscoredPostings: number;
 }
 
-export function requirementEvidenceRollup(applications: Application[]): RequirementEvidenceRollup {
+export function requirementEvidenceRollup(
+  applications: ApplicationListItem[],
+): RequirementEvidenceRollup {
   const rollup: RequirementEvidenceRollup = {
     'direct-evidence': 0,
     'skill-only': 0,
@@ -331,7 +335,7 @@ export function requirementEvidenceRollup(applications: Application[]): Requirem
  * from the same source in the same save). Empty for an unscored row.
  */
 export function evidenceByRequirement(
-  application: Application,
+  application: ApplicationListItem,
 ): Map<string, RequirementEvidenceEntry> {
   return new Map(
     (application.requirementEvidence ?? []).map((entry) => [entry.requirement.text, entry]),
@@ -359,9 +363,9 @@ export interface AnalyticsReport {
   /** The window's first day, or `null` for `'all'` — see {@link rangeStart}. */
   rangeStartDate: Date | null;
   /** Every application in range, before the stage filter — what the stage pills count against. */
-  inRange: Application[];
+  inRange: ApplicationListItem[];
   /** In range and matching the stage filter — the population every field below is drawn from. */
-  filtered: Application[];
+  filtered: ApplicationListItem[];
   /** Every keyword `filtered` asked for, before table-only filters narrow what is rendered. */
   frequency: KeywordFrequencyRow[];
   /** `null` until `filters.profile` is given. */
@@ -375,7 +379,7 @@ export interface AnalyticsReport {
 }
 
 export function analyticsReport(
-  applications: Application[],
+  applications: ApplicationListItem[],
   filters: AnalyticsReportFilters,
 ): AnalyticsReport {
   const rangeStartDate = rangeStart(filters.range, filters.asOf);
@@ -476,9 +480,9 @@ export function groupByKeywordCategory(
 /** Everything `RequirementsPanel` renders for one keyword selection. */
 export interface RequirementsReport {
   /** `applications`, narrowed to postings that asked for the selected keyword — or all, if none. */
-  matching: Application[];
+  matching: ApplicationListItem[];
   /** `matching`, newest first — what the panel actually lists. */
-  sorted: Application[];
+  sorted: ApplicationListItem[];
   requirementCounts: RequirementKindCounts;
   bandCounts: RequirementImportanceCounts;
   /**
@@ -501,7 +505,7 @@ export interface RequirementsReport {
 }
 
 export function requirementsReport(
-  applications: Application[],
+  applications: ApplicationListItem[],
   selectedKeyword: string | null,
 ): RequirementsReport {
   const needle = selectedKeyword ? normalizeKeyword(selectedKeyword) : null;

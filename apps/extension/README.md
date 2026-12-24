@@ -295,5 +295,6 @@ and **Fill** can also re-run from `filled`, `save-error` or `saved`. The table h
   doesn't count as activity.
 - Every step checkpoints to session storage, so a closed panel loses nothing.
 - `recoverInterruptedPipelineRuns` must finish before the worker routes any message.
-- `lifecycle.ts`: closing the tab clears its record. Navigating drops the detected frames, and keeps
-  the run and Job Context only if the new URL is the same posting.
+- `lifecycle.ts`: closing the tab clears its record. A URL change keeps the detected frames, run and
+  Job Context if it is still the same posting, and drops all three otherwise. Replacing a document
+  (`webNavigation.onCommitted`) drops the frames that were in it.

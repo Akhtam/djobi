@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
-  type Application,
+  type ApplicationListItem,
   type CoverageVerdict,
   type KeywordCategory,
   type Profile,
@@ -102,7 +102,7 @@ export function Analytics({
   getProfile,
   onUnauthorized,
 }: {
-  applications: Application[];
+  applications: ApplicationListItem[];
   range: Range;
   stage: StageFilter | null;
   onFiltersChange: (range: Range, stage: StageFilter | null) => void;

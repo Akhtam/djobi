@@ -14,7 +14,7 @@ import { fakeSessionStorage } from '../lib/fakeSessionStorage';
 import type { JobPageData } from '../lib/messages';
 import { reportDetectedPage } from '../lib/tabStore/detectedPage';
 import { type PipelineStatus } from '../lib/run';
-import { getPipelineRun, patchPipelineRun } from '../lib/tabStore/pipelineRun';
+import { applyPanelEdit, getPipelineRun, patchPipelineRun } from '../lib/tabStore/pipelineRun';
 import { HttpError } from '../lib/callBackend';
 import type { FillPageCommand } from '../lib/pageClient';
 import { recordReport } from './detectedFields';
@@ -1321,6 +1321,34 @@ describe('runFill', () => {
     });
 
     await runSaveApplication(7, deps);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'saved',
+      applicationId: 'application-1',
+    });
+  });
+
+  it('sends what the candidate edited since, under the same key, when a save is retried', async () => {
+    // The first response was lost, so the row may already exist. The key makes the retry land on it;
+    // the payload has to be the edited one, or the panel says "saved" over answers that weren't.
+    stubChrome();
+    await seedReviewRun(7, [emailField]);
+    const answer = { fieldId: 'f-why', question: 'Why?', answer: 'Before', sourceStoryIds: [] };
+    const saveApplication = vi
+      .fn()
+      .mockRejectedValueOnce(new HttpError('timeout', '/applications', 'timed out'))
+      .mockResolvedValueOnce({ id: 'application-1' });
+    const deps = makeDeps({ saveApplication });
+
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    const { runId } = (await getPipelineRun(7))!;
+    const edit = { answers: [{ ...answer, answer: 'After' }], jobDescription: 'unchanged' };
+    expect(await applyPanelEdit(7, runId, edit)).toMatchObject({ applied: true });
+    await runSaveApplication(7, deps);
+
+    const [first, retry] = saveApplication.mock.calls;
+    expect(retry![0]).toMatchObject({ answers: [{ answer: 'After' }] });
+    expect(retry![1]).toBe(first![1]);
     expect(await getPipelineRun(7)).toMatchObject({
       status: 'saved',
       applicationId: 'application-1',

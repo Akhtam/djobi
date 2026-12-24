@@ -3,9 +3,11 @@
  * parsing, the duplicate summary and atomic note edits.
  */
 import {
+  ApplicationListItemSchema,
   ApplicationSchema,
   ApplicationStageSchema,
   type Application,
+  type ApplicationListItem,
   type ApplicationSnapshot,
   type ApplicationStage,
   type ApplicationWriteResult,
@@ -19,18 +21,36 @@ import {
   type UpdateApplicationStageResult,
   jobKeyForUrl,
 } from '@djobi/shared';
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, or, sql } from 'drizzle-orm';
 import type { ApplicationStore, Written } from './applicationStore.js';
 import { db } from './client.js';
 import { applications } from './schema.js';
 
 type ApplicationRow = typeof applications.$inferSelect;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether `id` could name a row. Ids arrive from URLs, and Postgres *raises* on comparing a `uuid`
+ * column with anything else — a 500 where the port promises a missing row.
+ */
+function isApplicationId(id: string): boolean {
+  return UUID.test(id);
+}
+
+/** The columns `ApplicationListItem` needs, so posting text never leaves the database for a list. */
+const {
+  rawDescription: _rawDescription,
+  extractionVersion: _extractionVersion,
+  bulletProvenance: _bulletProvenance,
+  ...listColumns
+} = getTableColumns(applications);
+
 /**
  * A row in the shape {@link ApplicationSchema} expects — `createdAt` as an ISO string, not a
  * `Date`.
  */
-function rowShape(row: ApplicationRow) {
+function rowShape<Row extends { createdAt: Date }>(row: Row) {
   return { ...row, createdAt: row.createdAt.toISOString() };
 }
 
@@ -70,14 +90,23 @@ function toWrittenApplication(row: ApplicationRow): Application | null {
   return null;
 }
 
-/** Lists `userId`'s stored applications, most recently created first. */
-async function listApplications(userId: string): Promise<Application[]> {
+/**
+ * Lists `userId`'s stored applications, most recently created first, dropping unreadable rows like
+ * {@link toApplications}.
+ */
+async function listApplications(userId: string): Promise<ApplicationListItem[]> {
   const rows = await db
-    .select()
+    .select(listColumns)
     .from(applications)
     .where(eq(applications.userId, userId))
     .orderBy(desc(applications.createdAt));
-  return toApplications(rows);
+  return rows.flatMap((row) => {
+    const parsed = ApplicationListItemSchema.safeParse(rowShape(row));
+    if (parsed.success) return [parsed.data];
+
+    console.warn(`[djobi] skipping unreadable application ${row.id}: ${parsed.error.message}`);
+    return [];
+  });
 }
 
 /**
@@ -85,6 +114,7 @@ async function listApplications(userId: string): Promise<Application[]> {
  * indistinguishable from a missing one.
  */
 async function getApplicationById(userId: string, id: string): Promise<Application | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .select()
     .from(applications)
@@ -105,15 +135,18 @@ async function listApplicationsByJobUrl(userId: string, jobUrl: string): Promise
 }
 
 /**
- * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` returns the row a
- * previous attempt already wrote (the `set` is a no-op for `RETURNING`'s sake). Keyless inserts
- * never conflict: unique indexes treat `NULL`s as distinct.
+ * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` puts this snapshot
+ * on the row a previous attempt already wrote — the candidate may have edited it since — without
+ * touching what the record owns (`stage`, `notes`, `source`, `createdAt`). Keyless inserts never
+ * conflict: unique indexes treat `NULL`s as distinct.
  */
 async function saveApplication(
   userId: string,
   newApplication: NewApplication,
   idempotencyKey?: string,
 ): Promise<Written<ApplicationWriteResult>> {
+  const { source: _source, stage: _stage, notes: _notes, ...snapshot } = newApplication;
+  const jobKey = jobKeyForUrl(newApplication.jobUrl);
   // Every column, not just `id`: `RETURNING *` costs the same round trip as `RETURNING id`, and it
   // is what spares the route a second query when the caller wants the row back. Same below.
   const [row] = await db
@@ -121,12 +154,12 @@ async function saveApplication(
     .values({
       ...newApplication,
       userId,
-      jobKey: jobKeyForUrl(newApplication.jobUrl),
+      jobKey,
       idempotencyKey: idempotencyKey || null,
     })
     .onConflictDoUpdate({
       target: [applications.userId, applications.idempotencyKey],
-      set: { id: sql`${applications.id}` },
+      set: { ...snapshot, jobKey },
     })
     .returning();
   // An upsert with `RETURNING` always yields the inserted or conflicting row.
@@ -142,6 +175,7 @@ async function updateApplication(
   id: string,
   snapshot: ApplicationSnapshot,
 ): Promise<Written<ApplicationWriteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
     // Re-derived rather than left alone: the snapshot can carry a corrected `jobUrl`, and a key
@@ -210,6 +244,7 @@ async function updateApplicationStage(
   id: string,
   stage: ApplicationStage,
 ): Promise<Written<UpdateApplicationStageResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
     .set({ stage })
@@ -236,6 +271,7 @@ async function addApplicationNote(
   id: string,
   note: NewNote,
 ): Promise<Written<AddApplicationNoteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const appended: Note = {
     ...note,
     id: crypto.randomUUID(),
@@ -262,6 +298,7 @@ async function deleteApplicationNote(
   id: string,
   noteId: string,
 ): Promise<Written<DeleteApplicationNoteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
     .set({
@@ -292,6 +329,7 @@ async function deleteApplication(
   userId: string,
   id: string,
 ): Promise<DeleteApplicationResult | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .delete(applications)
     .where(and(eq(applications.id, id), eq(applications.userId, userId)))

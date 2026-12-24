@@ -2,7 +2,7 @@
  * The real HTTP client against a stubbed `fetch` — paths, methods and bodies checked against what
  * the backend registers, which the fixture client can't catch.
  */
-import type { Application } from '@djobi/shared';
+import { ApplicationListItemSchema, type Application } from '@djobi/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@djobi/http-client';
 import { httpDashboardClient } from './dashboardClient';
@@ -33,7 +33,9 @@ describe('listApplications', () => {
   it('GETs /applications and validates the rows', async () => {
     const fetchMock = stubFetch({ jsonBody: [sample] });
 
-    await expect(httpDashboardClient.listApplications()).resolves.toEqual([sample]);
+    await expect(httpDashboardClient.listApplications()).resolves.toEqual([
+      ApplicationListItemSchema.parse(sample),
+    ]);
     expect(fetchMock).toHaveBeenCalledWith('/applications', {
       method: 'GET',
       signal: expect.any(AbortSignal),
@@ -44,6 +46,20 @@ describe('listApplications', () => {
   it('rejects a row that is not an Application instead of handing it to the views', async () => {
     stubFetch({ jsonBody: [{ id: 'x' }] });
     await expect(httpDashboardClient.listApplications()).rejects.toThrow();
+  });
+});
+
+describe('getPostingText', () => {
+  it('GETs the one application, escaping its id, and answers with its posting text', async () => {
+    const fetchMock = stubFetch({ jsonBody: { ...sample, rawDescription: 'The posting' } });
+
+    await expect(httpDashboardClient.getPostingText('a/b')).resolves.toBe('The posting');
+    expect(fetchMock.mock.calls[0]![0]).toBe('/applications/a%2Fb');
+  });
+
+  it('answers null when none was kept', async () => {
+    stubFetch({ jsonBody: { ...sample, rawDescription: null } });
+    await expect(httpDashboardClient.getPostingText('app')).resolves.toBeNull();
   });
 });
 

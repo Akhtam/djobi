@@ -7,6 +7,7 @@ import type { DetectedField } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChrome } from '../lib/fakeChrome';
 import { getDetectedPage } from '../lib/tabStore/detectedPage';
+import { handleTabNavigation } from '../lib/tabStore/lifecycle';
 import { frameForFill, recordReport, snapshotForRun } from './detectedFields';
 
 /** A Greenhouse posting, which the oracle recognizes and will fetch a schema for. */
@@ -211,5 +212,26 @@ describe('detectedFields', () => {
 
     release();
     await pending;
+  });
+
+  it('keeps an iframe form when only its host page changes route', async () => {
+    // The iframe's own URL never moves, so nothing on its side would report the form again.
+    await recordReport(1, 4, [question()], undefined, 'https://careers.acme.com/jobs/1');
+
+    await handleTabNavigation(1, 'https://careers.acme.com/jobs/1#apply');
+
+    expect((await snapshotForRun(1)).fields.map((f) => f.id)).toEqual(['q1']);
+  });
+
+  it('asks for a schema once however many times one posting re-reports', async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true, json: async () => SCHEMA }) as Response);
+    vi.stubGlobal('fetch', fetchImpl);
+
+    for (const label of ['a', 'b', 'c']) await recordReport(1, 0, [question(label)], POSTING);
+    await recordReport(1, 0, [question()], POSTING);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    // The last report is still enriched, from the remembered schema.
+    expect((await snapshotForRun(1)).fields[0]!.required).toBe(true);
   });
 });

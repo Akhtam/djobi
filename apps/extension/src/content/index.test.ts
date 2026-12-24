@@ -581,4 +581,67 @@ describe('content script', () => {
     expect(document.querySelector<HTMLInputElement>('#resume-field')!.files).toHaveLength(1);
     expect(document.querySelector<HTMLInputElement>('#decoy-field')!.files).toHaveLength(0);
   });
+
+  describe('reporting an unchanged form again', () => {
+    const FORM = `<main><form><input type="file" name="resume" /></form></main>`;
+    let sendMessage: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      document.body.innerHTML = FORM;
+      sendMessage = vi.fn();
+      vi.stubGlobal('chrome', { runtime: { sendMessage, onMessage: { addListener: vi.fn() } } });
+    });
+    afterEach(() => {
+      window.history.replaceState(null, '', '/');
+    });
+
+    const showPage = (persisted: boolean) =>
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+
+    it('does so when the route changes, since the form may now belong to another job', async () => {
+      vi.useFakeTimers();
+      await loadContentScript();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+
+      window.history.pushState(null, '', '/jobs/2');
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+      expect(sendMessage.mock.calls[1]![0]).toEqual(sendMessage.mock.calls[0]![0]);
+    });
+
+    it('does so when back/forward restores the page, whose form was dropped on leaving', async () => {
+      await loadContentScript();
+
+      showPage(true);
+
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not on the pageshow of an ordinary load', async () => {
+      await loadContentScript();
+
+      showPage(false);
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not when the restored page has no application form', async () => {
+      document.body.innerHTML = '<main><p>About us</p></main>';
+      await loadContentScript();
+
+      showPage(true);
+
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('does not once reporting has stopped', async () => {
+      const { stopReporting } = await loadContentScript();
+      stopReporting();
+
+      showPage(true);
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+  });
 });

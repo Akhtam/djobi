@@ -101,6 +101,7 @@ is written against the interface, never against `fetch`.
 | Call                        | Route                                                     |
 | --------------------------- | --------------------------------------------------------- |
 | `listApplications`          | `GET /applications`                                       |
+| `getPostingText`            | `GET /applications/:id`                                   |
 | `extractJob`                | `POST /extract-job`                                       |
 | `createApplication`         | `POST /applications`                                      |
 | `findApplicationDuplicates` | `GET /applications?jobUrl=...&response=compact`           |

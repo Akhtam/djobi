@@ -521,7 +521,8 @@ stuck had no handling, and all three ended the same way for the candidate: a pan
   now sends `run.runId` as an `idempotency-key` header (`applicationPipeline.ts`'s
   `runSaveApplication`); the backend enforces it with a unique `(user_id, idempotency_key)` index
   (migration `0012`, `db/postgresApplicationStore.ts`'s `create`), so a resent create for a run whose
-  first attempt already landed returns that same row rather than writing a second one. Only the
+  first attempt already landed saves onto that same row rather than writing a second one — including
+  anything the candidate edited before retrying, but never Stage, Notes or Source. Only the
   _first_ save needs this — every save after `run.applicationId` is set goes through
   `updateApplication`, which is idempotent by construction.
 

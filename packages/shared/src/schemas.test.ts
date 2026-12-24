@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ApplicationListItemSchema,
   ApplicationSchema,
   ApplicationSnapshotSchema,
   ApplicationStageSchema,
@@ -888,5 +889,15 @@ describe('NewApplicationSchema', () => {
         false,
       );
     }
+  });
+});
+
+describe('ApplicationListItemSchema', () => {
+  it('is an Application minus the three fields no list shows', () => {
+    const dropped = Object.keys(ApplicationSchema.shape).filter(
+      (key) => !(key in ApplicationListItemSchema.shape),
+    );
+
+    expect(dropped.sort()).toEqual(['bulletProvenance', 'extractionVersion', 'rawDescription']);
   });
 });

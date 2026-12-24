@@ -12,18 +12,22 @@ export function subscribeDetectedPage(tabId: number, onChange: () => void): () =
   return subscribePageRecord(tabId, onChange);
 }
 
-/** Records one frame's detection; returns the new revision for {@link enrichDetectedFields}. */
+/**
+ * Records one frame's detection; returns the new revision for {@link enrichDetectedFields}.
+ * `pageUrl` is the tab's URL, which decides whether the form outlives a route change.
+ */
 export async function reportDetectedPage(
   tabId: number,
   frameId: number,
   data: JobPageData,
-): Promise<number> {
+  pageUrl?: string,
+): Promise<string> {
   return withTabLock(tabId, async () => {
     const state = await read(tabId);
-    const revision = (state.frames[frameId]?.revision ?? 0) + 1;
+    const revision = crypto.randomUUID();
     await write(tabId, {
       ...state,
-      frames: { ...state.frames, [frameId]: { data, revision } },
+      frames: { ...state.frames, [frameId]: { data, revision, pageUrl } },
     });
     return revision;
   });
@@ -36,7 +40,7 @@ export async function reportDetectedPage(
 export async function enrichDetectedFields(
   tabId: number,
   frameId: number,
-  revision: number,
+  revision: string,
   fields: DetectedField[],
 ): Promise<void> {
   return withTabLock(tabId, async () => {

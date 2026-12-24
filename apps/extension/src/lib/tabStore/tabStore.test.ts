@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChrome } from '../fakeChrome';
 import { enrichDetectedFields, getDetectedPage, reportDetectedPage } from './detectedPage';
 import { getJobContext, setJobContext } from './jobContext';
-import { clearTabState, registerTabStateCleanup } from './lifecycle';
+import {
+  clearTabState,
+  handleDocumentReplaced,
+  handleTabNavigation,
+  registerTabStateCleanup,
+} from './lifecycle';
 import { asAnalyzedRun } from '../run';
 import {
   applyPanelEdit,
@@ -34,8 +39,12 @@ function textField(id: string) {
 
 /** The shared in-memory `chrome.storage.session`, plus the `chrome.tabs.onRemoved` cleanup hooks into. */
 function stubChrome() {
-  const { closeTab, navigate } = fakeChrome();
-  return { fireTabRemoved: closeTab, fireTabUpdated: navigate };
+  const { closeTab, navigate, replaceDocument } = fakeChrome();
+  return {
+    fireTabRemoved: closeTab,
+    fireTabUpdated: navigate,
+    fireDocumentReplaced: replaceDocument,
+  };
 }
 
 describe('tabStore', () => {
@@ -583,5 +592,122 @@ describe('tabStore', () => {
 
     fireTabUpdated(1, 'https://jobs.ashbyhq.com/acme/job-2');
     await vi.waitFor(async () => expect(await getJobContext(1)).toBeNull());
+  });
+
+  /**
+   * A route change moves the URL without replacing the page, and the content script has nothing new
+   * to say about a form that didn't change. Dropping it left Analyze with no questions.
+   */
+  describe('what survives a navigation', () => {
+    const JOB = 'https://boards.greenhouse.io/acme/jobs/1';
+    const OTHER_JOB = 'https://boards.greenhouse.io/acme/jobs/2';
+    const fieldIds = async (tabId = 1) => (await getDetectedPage(tabId))?.fields.map((f) => f.id);
+
+    it.each([`${JOB}#app`, `${JOB}?gh_src=ad`])(
+      'keeps the detected form when the same job moves to %s',
+      async (nextUrl) => {
+        stubChrome();
+        await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+
+        await handleTabNavigation(1, nextUrl);
+
+        expect(await fieldIds()).toEqual(['why']);
+      },
+    );
+
+    it('drops the form, run and draft together when the tab moves to a different job', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+      await setJobContext(1, JOB, 'Job one', 'scraped');
+      await setPipelineRun(1, { ...run, tabUrl: JOB });
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await getDetectedPage(1)).toBeNull();
+      expect(await getJobContext(1)).toBeNull();
+      expect(await getPipelineRun(1)).toBeNull();
+    });
+
+    it('keeps a form already reported for the new job when the URL event arrives after it', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('old'), textField('old-2')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('new')] }, OTHER_JOB);
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await fieldIds()).toEqual(['new']);
+    });
+
+    it('drops a form whose page is unknown, as an entry from an older build is', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] });
+
+      await handleTabNavigation(1, `${JOB}#app`);
+
+      expect(await getDetectedPage(1)).toBeNull();
+    });
+
+    it('stores nothing for a tab djobi holds nothing about', async () => {
+      stubChrome();
+
+      await handleTabNavigation(77, 'https://news.example.com/');
+      await handleDocumentReplaced(77, 0);
+
+      expect(await chrome.storage.session.get(null)).toEqual({});
+    });
+
+    it('removes the record once nothing is left in it, rather than keeping an empty one', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await chrome.storage.session.get(null)).toEqual({});
+    });
+
+    it('drops every frame when the main document is replaced, keeping the run and draft', async () => {
+      const { fireDocumentReplaced } = stubChrome();
+      registerTabStateCleanup();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB);
+      await setJobContext(1, JOB, 'Job one', 'scraped');
+      await setPipelineRun(1, { ...run, tabUrl: JOB });
+
+      fireDocumentReplaced(1);
+      await vi.waitFor(async () => expect(await getDetectedPage(1)).toBeNull());
+
+      expect(await getJobContext(1)).toMatchObject({ jobDescription: 'Job one' });
+      expect(await getPipelineRun(1)).toMatchObject({ runId: run.runId });
+    });
+
+    it('drops only the iframe that was replaced', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB);
+
+      await handleDocumentReplaced(1, 4);
+
+      expect(await fieldIds()).toEqual(['host']);
+    });
+
+    it('leaves the form alone when a frame that never reported is replaced', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+
+      await handleDocumentReplaced(1, 9);
+
+      expect(await fieldIds()).toEqual(['host']);
+    });
+
+    it("never lets a dropped document's enrichment land on the one that replaced it", async () => {
+      stubChrome();
+      const stale = await reportDetectedPage(1, 0, { fields: [textField('old')] }, JOB);
+      await handleDocumentReplaced(1, 0);
+      await reportDetectedPage(1, 0, { fields: [textField('new')] }, JOB);
+
+      await enrichDetectedFields(1, 0, stale, [textField('old-enriched')]);
+
+      expect(await fieldIds()).toEqual(['new']);
+    });
   });
 });

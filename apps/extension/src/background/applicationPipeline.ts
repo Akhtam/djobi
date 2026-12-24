@@ -284,7 +284,7 @@ async function fillStep(
  *
  * `cancellation: 'none'`: aborting an in-flight write can't tell whether the row landed, so a
  * superseding run lets it finish (its checkpoint is dropped by run identity). The create sends
- * `run.runId` as the idempotency key, so a retried first save returns the same row; later saves go
+ * `run.runId` as the idempotency key, so a retried first save lands on the same row, edits included; later saves go
  * through `updateApplication`, which is idempotent.
  */
 export async function runSaveApplication(

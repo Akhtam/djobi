@@ -19,6 +19,8 @@ import {
   DeleteApplicationResultSchema,
   type DeleteApplicationResult,
   type Application,
+  type ApplicationListItem,
+  ApplicationListItemSchema,
   ApplicationSchema,
   type ApplicationStage,
   type NewNote,
@@ -39,17 +41,20 @@ import { fixtureExtractedProfile } from './fixtures.js';
 
 /**
  * Everything the dashboard needs from the backend. No `getApplication(id)`: every view reads the
- * one array in `useApplicationStore`, so records can't disagree. The shared routes' contract is
+ * one array in `useApplicationStore`, so records can't disagree. `getPostingText` isn't an exception
+ * — it answers with the one field the array leaves out, not a second copy of the record. The shared routes' contract is
  * `BackendRoutes`'s.
  */
 export interface DashboardClient extends Pick<
   BackendRoutes,
   'extractJob' | 'getProfile' | 'saveProfile' | 'extractResume' | 'findApplicationDuplicates'
 > {
-  listApplications(): Promise<Application[]>;
+  listApplications(): Promise<ApplicationListItem[]>;
+  /** The posting text an Application was analyzed from; `null` if none was kept. */
+  getPostingText(id: string): Promise<string | null>;
   /**
    * Creates a manual Application and returns the full row. Reuse `idempotencyKey` across retries of
-   * one save (`NewApplication.tsx` keeps one per extraction) so a resend returns the same row.
+   * one save (`NewApplication.tsx` keeps one per extraction) so a resend saves onto the same row.
    */
   createApplication(payload: NewApplicationRequest, idempotencyKey: string): Promise<Application>;
   /** Resolves with the authoritative Stage after an optimistic write. */
@@ -93,7 +98,11 @@ const sharedRoutes = backendRoutes(transport);
  * directly.
  */
 export const httpDashboardClient: DashboardClient = {
-  listApplications: () => transport.json('/applications', ApplicationSchema.array()),
+  listApplications: () => transport.json('/applications', ApplicationListItemSchema.array()),
+
+  getPostingText: async (id) =>
+    (await transport.json(`/applications/${encodeURIComponent(id)}`, ApplicationSchema))
+      .rawDescription,
 
   extractJob: sharedRoutes.extractJob,
 
@@ -203,8 +212,8 @@ export function createFixtureDashboardClient(
   let currentEmail = email;
   let currentPassword = password;
   // Mirrors `applicationStore.ts`'s in-memory adapter: a same-keyed `createApplication` retry
-  // returns the row the first call already wrote rather than appending a second one.
-  const applicationsByIdempotencyKey = new Map<string, Application>();
+  // saves its snapshot onto the row the first call wrote rather than appending a second one.
+  const idsByIdempotencyKey = new Map<string, string>();
 
   /**
    * `requireAuth`'s 401, as an `HttpError` (what `isUnauthorized` checks). Returned as a rejected
@@ -234,7 +243,15 @@ export function createFixtureDashboardClient(
   return {
     listApplications: () => {
       if (!hasSession) return unauthorized('/applications');
-      return Promise.resolve(structuredClone(applications));
+      // Parsed like the HTTP adapter's, so a view can't come to rely on a field the list lacks.
+      return Promise.resolve(
+        ApplicationListItemSchema.array().parse(structuredClone(applications)),
+      );
+    },
+
+    getPostingText: async (id) => {
+      if (!hasSession) return unauthorized(`/applications/${id}`);
+      return mustFind(id).rawDescription;
     },
 
     extractJob: (jobDescription) => {
@@ -258,17 +275,20 @@ export function createFixtureDashboardClient(
     createApplication: (payload, idempotencyKey) => {
       if (!hasSession) return unauthorized('/applications');
 
-      const existing = applicationsByIdempotencyKey.get(idempotencyKey);
-      if (existing) return Promise.resolve(structuredClone(existing));
-
       const parsed = NewApplicationSchema.parse(structuredClone(payload));
+      const existing = find(idsByIdempotencyKey.get(idempotencyKey) ?? '');
+      if (existing) {
+        const { source: _source, stage: _stage, notes: _notes, ...snapshot } = parsed;
+        return Promise.resolve(replace({ ...existing, ...snapshot }));
+      }
+
       const application = ApplicationSchema.parse({
         ...parsed,
         id: `application-${Math.random().toString(36).slice(2, 10)}`,
         createdAt: new Date().toISOString(),
       });
       applications = [application, ...applications];
-      applicationsByIdempotencyKey.set(idempotencyKey, application);
+      idsByIdempotencyKey.set(idempotencyKey, application.id);
       return Promise.resolve(structuredClone(application));
     },
 

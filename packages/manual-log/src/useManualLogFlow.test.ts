@@ -224,10 +224,15 @@ describe('useManualLogFlow', () => {
     expect(result.current.state).toMatchObject({ kind: 'save-error' });
 
     await act(async () => {
-      await result.current.save(profile, 'Example Labs', 'Platform Engineer');
+      await result.current.save(profile, 'Corrected Labs', 'Staff Engineer');
     });
     expect(result.current.state).toMatchObject({ kind: 'saved' });
 
+    // Whatever was corrected in between goes with it — the store saves it onto the same row.
+    expect(save.mock.calls[1][0]).toMatchObject({
+      company: 'Corrected Labs',
+      roleTitle: 'Staff Engineer',
+    });
     const [, firstAttemptKey] = save.mock.calls[0];
     const [, retryKey] = save.mock.calls[1];
     expect(firstAttemptKey).toEqual(expect.any(String));

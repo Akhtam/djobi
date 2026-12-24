@@ -72,7 +72,13 @@ describe('GET /applications', () => {
     const res = await app.request('/applications');
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([sampleApplication]);
+    const {
+      rawDescription: _r,
+      extractionVersion: _e,
+      bulletProvenance: _b,
+      ...listItem
+    } = sampleApplication;
+    expect(await res.json()).toEqual([listItem]);
   });
 
   it('returns an empty list when no applications have been saved yet', async () => {

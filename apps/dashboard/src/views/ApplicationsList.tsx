@@ -3,7 +3,12 @@
  * from the same markup. Filtered client-side over the loaded array (personal-scale data).
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Application, ApplicationStage, NewApplicationRequest } from '@djobi/shared';
+import type {
+  Application,
+  ApplicationListItem,
+  ApplicationStage,
+  NewApplicationRequest,
+} from '@djobi/shared';
 import { countByOption, FilterPills } from '../components/FilterPills';
 import { PostingLink } from '../components/PostingLink';
 import { StageSelect } from '../components/StageSelect';
@@ -21,7 +26,7 @@ import {
 import { applicationPath, PAGE_SIZE, type ListFilters } from '../lib/useHashRoute';
 import { NewApplication } from './NewApplication';
 
-function sourceLabel(application: Application): { label: string; kind: string } {
+function sourceLabel(application: ApplicationListItem): { label: string; kind: string } {
   if (application.source === 'manual') return { label: 'Manual', kind: 'manual' };
   try {
     const hostname = new URL(application.jobUrl).hostname.toLowerCase();
@@ -49,7 +54,7 @@ export function ApplicationsList({
   onCreateApplication,
   onUnauthorized,
 }: {
-  applications: Application[];
+  applications: ApplicationListItem[];
   client: DashboardClient;
   /**
    * Filters, owned by the URL (`useHashRoute`) so they survive this component unmounting when an
