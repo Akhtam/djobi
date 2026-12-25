@@ -17,6 +17,7 @@ const latestApplication = {
   roleTitle: 'Engineer',
   stage: 'onsite',
   createdAt: '2026-08-18T00:00:00.000Z',
+  appliedAt: '2026-08-04T10:00:00.000Z',
 };
 
 describe('BackendErrorBodySchema', () => {

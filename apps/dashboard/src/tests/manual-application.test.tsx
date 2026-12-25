@@ -61,6 +61,34 @@ describe('log application', () => {
     expect((await client.listApplications())[0]).toMatchObject({ stage: 'saved' });
   });
 
+  it('marks a job that was saved for later as applied instead of adding a second one', async () => {
+    const [base] = structuredClone(fixtureApplications);
+    const later = {
+      ...base!,
+      id: 'app-later',
+      stage: 'saved' as const,
+      createdAt: '2026-08-07T12:00:00.000Z',
+      jobUrl: 'https://example.com/jobs/later',
+      stageHistory: [{ stage: 'saved' as const, at: '2026-08-07T12:00:00.000Z' }],
+    };
+    const client = {
+      ...createFixtureDashboardClient([later], fixtureProfile),
+      extractJob: () => Promise.resolve({ ...later.jobInfo, roleTitle: later.roleTitle }),
+    };
+    const { user } = renderDashboard({ client });
+    await user.click(await screen.findByRole('button', { name: 'Log application' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Job posting URL' }), later.jobUrl);
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'A posting.');
+    await user.click(screen.getByRole('button', { name: 'Extract job details' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('Saved on Aug 7, 2026')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /^(Save|Log) application$/ }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await client.listApplications()).toMatchObject([{ id: 'app-later', stage: 'applied' }]);
+  });
+
   it('reports a failed save in the modal instead of leaving the candidate with no feedback', async () => {
     const base = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
     const client: DashboardClient = {

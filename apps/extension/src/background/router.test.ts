@@ -13,7 +13,7 @@ const {
   mockEnrichWithApiOracle,
   mockRunAnalysis,
   mockRunFill,
-  mockRunSaveApplication,
+  mockSaveFromPanel,
   /** Stands in for the real adapter, which the router names as its default `deps`. */
   productionDeps,
 } = vi.hoisted(() => ({
@@ -27,7 +27,7 @@ const {
   mockEnrichWithApiOracle: vi.fn(),
   mockRunAnalysis: vi.fn(),
   mockRunFill: vi.fn(),
-  mockRunSaveApplication: vi.fn(),
+  mockSaveFromPanel: vi.fn(),
   productionDeps: {
     backend: 'production-backend',
     page: 'production-page',
@@ -36,14 +36,13 @@ const {
 }));
 
 vi.mock('./apiDetectors', () => ({ enrichWithApiOracle: mockEnrichWithApiOracle }));
-vi.mock('./submission', () => mockSubmission);
+vi.mock('./submission', () => ({ ...mockSubmission, saveFromPanel: mockSaveFromPanel }));
 vi.mock('./quickFill', () => ({ runQuickFill: mockRunQuickFill }));
 vi.mock('./applicationPipeline', () => ({
   ...mockPipeline,
   productionDeps,
   runAnalysis: mockRunAnalysis,
   runFill: mockRunFill,
-  runSaveApplication: mockRunSaveApplication,
 }));
 
 describe('handleTypedMessage', () => {
@@ -77,8 +76,8 @@ describe('handleTypedMessage', () => {
     mockRunAnalysis.mockResolvedValue(undefined);
     mockRunFill.mockReset();
     mockRunFill.mockResolvedValue(undefined);
-    mockRunSaveApplication.mockReset();
-    mockRunSaveApplication.mockResolvedValue(undefined);
+    mockSaveFromPanel.mockReset();
+    mockSaveFromPanel.mockResolvedValue(undefined);
   });
 
   it('stores a REPORT_JOB_PAGE message keyed by the sending tab', async () => {
@@ -273,8 +272,8 @@ describe('handleTypedMessage', () => {
     await expect(returned).resolves.toEqual({ claimed: true });
   });
 
-  it("resolves with the claim's verdict, reported through the callback runSaveApplication is given", async () => {
-    mockRunSaveApplication.mockImplementation(
+  it("resolves with the claim's verdict, reported through the callback the step is given", async () => {
+    mockSaveFromPanel.mockImplementation(
       async (
         _tabId: number,
         _deps: unknown,
@@ -290,7 +289,7 @@ describe('handleTypedMessage', () => {
       {} as chrome.runtime.MessageSender,
     );
 
-    expect(mockRunSaveApplication).toHaveBeenCalledWith(
+    expect(mockSaveFromPanel).toHaveBeenCalledWith(
       7,
       productionDeps,
       'run-1',
@@ -393,7 +392,7 @@ describe('handleTypedMessage', () => {
 
     expect(mockRunAnalysis.mock.calls[0]![3]!).toBe(deps);
     expect(mockRunFill).toHaveBeenCalledWith(7, profile, deps, 'run-1', expect.any(Function));
-    expect(mockRunSaveApplication).toHaveBeenCalledWith(7, deps, 'run-1', expect.any(Function));
+    expect(mockSaveFromPanel).toHaveBeenCalledWith(7, deps, 'run-1', expect.any(Function));
   });
 
   it('routes UPDATE_RUN through the background store queue and scopes it to its run', async () => {

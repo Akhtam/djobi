@@ -479,6 +479,7 @@ describe('AutofillTab', () => {
           roleTitle: 'Senior Engineer',
           stage: 'onsite' as const,
           createdAt: '2026-08-03T10:00:00.000Z',
+          appliedAt: '2026-08-03T10:00:00.000Z',
         },
       ],
     });
@@ -512,8 +513,16 @@ describe('AutofillTab', () => {
       profile,
       jobPageData,
       existingApplications: [
-        { ...application, createdAt: '2026-08-03T10:00:00.000Z' },
-        { ...application, createdAt: '2026-07-02T10:00:00.000Z' },
+        {
+          ...application,
+          createdAt: '2026-08-03T10:00:00.000Z',
+          appliedAt: '2026-08-03T10:00:00.000Z',
+        },
+        {
+          ...application,
+          createdAt: '2026-07-02T10:00:00.000Z',
+          appliedAt: '2026-07-02T10:00:00.000Z',
+        },
       ],
     });
 

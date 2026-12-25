@@ -264,6 +264,7 @@ export const DuplicateApplicationLatestSchema: z.ZodObject<
     roleTitle: z.ZodString;
     stage: typeof ApplicationStageSchema;
     createdAt: z.ZodString;
+    appliedAt: z.ZodNullable<z.ZodString>;
   },
   z.core.$strip
 > = z.object({
@@ -272,6 +273,7 @@ export const DuplicateApplicationLatestSchema: z.ZodObject<
   roleTitle: z.string(),
   stage: ApplicationStageSchema,
   createdAt: z.string(),
+  appliedAt: z.string().nullable(),
 });
 export type DuplicateApplicationLatest = z.infer<typeof DuplicateApplicationLatestSchema>;
 

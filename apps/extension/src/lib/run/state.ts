@@ -99,6 +99,12 @@ export interface PipelineRunState {
    * still in flight, or whose answer was lost, can't end up beside a second record.
    */
   saveKey: string;
+  /**
+   * The job that `applicationId` and `saveKey` were taken over for, until this run's own `jobInfo`
+   * shows whether it is the same one: a careers page may list several jobs under one URL. `null`
+   * when nothing was taken over, or once that is settled.
+   */
+  inheritedJob: { roleTitle: string; jobDescription: string } | null;
   /** The resume the Fill Step attached, exactly as printed; `null` when the form took none. */
   sentResume: { profile: ResumeProfile; tailoredResume: TailoredResume } | null;
   /** Set alongside a `duplicate` status; `null` on every run that was allowed to proceed. */

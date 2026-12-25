@@ -35,7 +35,7 @@ Recording the current run snapshot as an Application after the Fill Step: on an 
 _Avoid_: submission (nothing is sent to the employer or verified by this step)
 
 **Pending Submission**:
-The candidate pressed Submit on a form djobi filled, and nothing has shown yet that the site took it. The Application is in the `saved` Stage until the page confirms it or the candidate does, and then moves to `applied`.
+The candidate pressed Submit on a form djobi filled, and nothing has shown yet that the site took it. The Application is in the `saved` Stage until the page says it was received or the candidate does, and then moves to `applied`.
 _Avoid_: submitted application (that is what isn't known yet)
 
 **Quick Fill**:
@@ -43,11 +43,11 @@ Filling a form from the Profile alone — contact details and prepared answers �
 _Avoid_: Fill Step (which needs a tailored run)
 
 **Save for Later**:
-Recording a job in the `saved` Stage before applying to it, from an analyzed run, the Log Tab or New Application. Applying to it later continues on the same Application.
+Recording a job in the `saved` Stage before applying to it, from an analyzed run, the Log Tab or New Application. Applying to it later, or logging it, continues on the same Application.
 _Avoid_: draft, bookmark
 
 **Duplicate Guard**:
-The check that runs before the Analysis Step: if the candidate already applied to this job posting, the run stops at `duplicate` before any LLM call and the candidate is asked whether to proceed anyway. Matching is on the **Job Key** — the job's URL identity, not the raw URL — so a posting revisited through an ad link or from the `/apply` screen is still recognized. The notice reports the past application's Stage as well as its date, because a live process and a year-old rejection call for different decisions. An Application still in `saved` is not a duplicate; the run continues on it. Fails open — a lookup that errors is treated as "no duplicates", because it exists to save the candidate from re-applying, not to gate their work.
+The check that runs before the Analysis Step: if the candidate already applied to this job posting, the run stops at `duplicate` before any LLM call and the candidate is asked whether to proceed anyway. Matching is on the **Job Key** — the job's URL identity, not the raw URL — so a posting revisited through an ad link or from the `/apply` screen is still recognized. One URL may list several jobs, so a run that takes over an earlier run's Application gives it up, and faces the guard, once its role turns out to be another one. The notice reports the past application's Stage as well as the date it was applied to, because a live process and a year-old rejection call for different decisions. An Application still in `saved` is not a duplicate; the run continues on it. Fails open — a lookup that errors is treated as "no duplicates", because it exists to save the candidate from re-applying, not to gate their work.
 _Avoid_: deduplication (nothing is merged or removed)
 
 **Autofill Tab**:

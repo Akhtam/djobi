@@ -257,7 +257,8 @@ always send `content-type: application/json` (the CSRF guard answers anything el
 - **`applications.ts`** — the Application resource. `response=compact` returns small
   acknowledgements (`{ id }`, `{ id, stage }`, `{ id, note }`, or the Duplicate Guard summary for
   `?jobUrl=`); without it, the full row (from the write's own `RETURNING`). `POST` honours an
-  optional `idempotency-key` header. `PATCH /applications/:id` takes an `ApplicationSnapshot`, which
+  optional `idempotency-key` header; a repeat re-saves the snapshot, and moves the Stage only from `saved`
+  to `applied`. `PATCH /applications/:id` takes an `ApplicationSnapshot`, which
   excludes `source`, `stage` and `notes`, so stage and notes have their own routes.
 - **`render-resume-pdf.ts`** — raw `application/pdf` bytes (the extension uses the transport's
   `binary()`), no cache. The Fill Step starts the render early, alongside its page scan.

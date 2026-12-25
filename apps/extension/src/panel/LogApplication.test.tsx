@@ -299,6 +299,36 @@ describe('the Log tab', () => {
     expect(saved).toMatchObject([{ stage: 'saved' }]);
   });
 
+  it('marks a job that was saved for later as applied, and says that it will', async () => {
+    const { saved } = stubBackend();
+    client = {
+      ...client,
+      findApplicationDuplicates: async () => ({
+        count: 1,
+        latest: {
+          id: 'saved-1',
+          company: 'Acme',
+          roleTitle: 'Senior Engineer',
+          stage: 'saved',
+          createdAt: '2026-08-07T12:00:00.000Z',
+          appliedAt: null,
+        },
+      }),
+      setApplicationStage: vi.fn(async (id, stage) => ({ id, stage })),
+    };
+    renderTab();
+    await extract();
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You saved this job on August 7, 2026. Logging it marks it as applied.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Log application' }));
+
+    await screen.findByText('Logged Senior Engineer at Acme.');
+    expect(client.setApplicationStage).toHaveBeenCalledWith('saved-1', 'applied', 'saved');
+    expect(saved).toEqual([]);
+  });
+
   it('warns about a job already logged, without blocking it', async () => {
     const { saved } = stubBackend({
       existing: [

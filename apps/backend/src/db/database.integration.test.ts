@@ -61,6 +61,7 @@ const newestForJob1 = {
     roleTitle: 'Engineer II',
     stage: 'onsite',
     createdAt: '2026-02-01T00:00:00.000Z',
+    appliedAt: '2026-02-01T00:00:00.000Z',
   },
 };
 
@@ -105,6 +106,7 @@ describe('getApplicationDuplicateSummary integration', () => {
         roleTitle: 'Analyst',
         stage: 'rejected',
         createdAt: '2026-03-01T00:00:00.000Z',
+        appliedAt: '2026-03-01T00:00:00.000Z',
       },
     });
   });

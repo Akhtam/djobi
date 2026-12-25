@@ -277,7 +277,7 @@ function DashboardApp({ client }: { client: DashboardClient }) {
                     replaceRoute(listPath({ ...route.filters, sort }, route.shown))
                   }
                   onShowMore={(shown) => replaceRoute(listPath(route.filters, shown))}
-                  onStageChange={(id, stage) => void updateStage(id, stage)}
+                  onStageChange={updateStage}
                   onCreateApplication={createApplication}
                   onUnauthorized={handleUnauthorized}
                 />

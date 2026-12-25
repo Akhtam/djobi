@@ -26,6 +26,7 @@ import type {
 import { frameForFill, snapshotForRun } from './detectedFields';
 import { asksForResume, fillReport, planFill } from './fillPlan';
 import { httpBackendClient, type BackendClient } from '../lib/backendClient';
+import { HttpError } from '../lib/callBackend';
 import { autofillSource } from '../lib/fieldDisposition';
 import { STEP_STATUS } from '../lib/run';
 import type {
@@ -343,6 +344,36 @@ async function fillStep(
 }
 
 /**
+ * Writes `run`'s snapshot: onto its Application, or as a new one when it has none — or none any
+ * more, because the candidate deleted it on the dashboard.
+ */
+async function writeRecord(
+  run: AnalyzedRun,
+  stage: 'saved' | 'applied',
+  { backend }: PipelineDeps,
+): Promise<{ id: string; applicationStage: 'saved' | 'applied' }> {
+  // Read fresh at save time; if it can't be read, provenance fields are stored as `null` rather
+  // than failing the save.
+  const profile = await backend.getProfile().catch(() => null);
+  const payload = autofillApplicationPayload(run, profile);
+  const reached = run.applicationStage === 'applied' ? 'applied' : stage;
+
+  const id = run.applicationId;
+  if (id) {
+    try {
+      await backend.updateApplication(id, payload);
+      if (run.applicationStage === 'saved' && stage === 'applied')
+        await backend.setApplicationStage(id, 'applied', 'saved');
+      return { id, applicationStage: reached };
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 404)) throw error;
+    }
+  }
+  const created = await backend.saveApplication({ ...payload, stage: reached }, run.saveKey);
+  return { id: created.id, applicationStage: reached };
+}
+
+/**
  * Saves the current filled snapshot: creates it once, then replaces it on later saves.
  *
  * `stage` is what the save says about the job: `applied` when the candidate says so, `saved` while
@@ -375,23 +406,16 @@ export async function runSaveApplication(
       onClaimed,
     },
     async ({ run }) => {
-      // Read fresh at save time; if it can't be read, provenance fields are stored as `null` rather
-      // than failing the save.
-      const profile = await deps.backend.getProfile().catch(() => null);
-      const payload = autofillApplicationPayload(run, profile);
-
-      let applicationStage = run.applicationStage ?? stage;
-      let id = run.applicationId;
-      if (id) {
-        await deps.backend.updateApplication(id, payload);
-        if (applicationStage === 'saved' && stage === 'applied') {
-          await deps.backend.setApplicationStage(id, 'applied', 'saved');
-          applicationStage = 'applied';
-        }
-      } else {
-        ({ id } = await deps.backend.saveApplication({ ...payload, stage }, run.saveKey));
-      }
+      const written = await writeRecord(run, stage, deps);
+      const { id } = written;
       savedId = id;
+      // The site may have confirmed the submission while the save was in flight.
+      const stageOf = (current: PipelineRunState | null) =>
+        current?.applicationId === id && current.applicationStage === 'applied'
+          ? 'applied'
+          : written.applicationStage;
+      const latest = await getPipelineRun(tabId);
+      const applicationStage = stageOf(latest?.runId === run.runId ? latest : null);
 
       // After the write, and only on the path where it succeeded: the badge and the toast are a
       // report of a row that exists. `run.jobInfo` is present because `asAnalyzedRun` narrowed it.
@@ -404,12 +428,12 @@ export async function runSaveApplication(
           submission.runId === run.runId || submission.applicationId === id ? null : submission,
         );
 
-      return {
+      return (current) => ({
         status: STEP_STATUS.save.succeeded,
         applicationId: id,
-        applicationStage,
+        applicationStage: stageOf(current),
         failure: null,
-      };
+      });
     },
   );
   return savedId;
@@ -451,20 +475,42 @@ export async function runSaveForLater(
   }
 }
 
-/** What a new run takes over from the run it replaces, when both are about the same job. */
+/** What a new run takes over from the run it replaces, when both have the same job URL. */
 function inheritedFrom(
   replaced: PipelineRunState | null,
   tabUrl: string | null,
-): Partial<Pick<PipelineRunState, 'applicationId' | 'applicationStage' | 'saveKey' | 'previous'>> {
+): Partial<
+  Pick<
+    PipelineRunState,
+    'applicationId' | 'applicationStage' | 'saveKey' | 'inheritedJob' | 'previous'
+  >
+> {
   if (!replaced || !isSameJobUrl(replaced.tabUrl, tabUrl)) return {};
-  const { applicationId, applicationStage, saveKey } = replaced;
+  const { applicationId, applicationStage, saveKey, jobInfo } = replaced;
+  const inheritedJob = jobInfo
+    ? { roleTitle: jobInfo.roleTitle, jobDescription: replaced.analyzedJobDescription }
+    : replaced.inheritedJob;
 
   // A step in flight on it is superseded, so it comes back in the state that step started from.
   const settled = isBusy(replaced.status)
     ? { ...replaced, status: replaced.fillOutcome ? ('filled' as const) : ('review' as const) }
     : replaced;
   const previous = canReview(replaced.status) ? { ...settled, previous: null } : replaced.previous;
-  return { applicationId, applicationStage, saveKey, previous };
+  return { applicationId, applicationStage, saveKey, inheritedJob, previous };
+}
+
+/**
+ * Whether the posting is the one a record was taken over for. An unchanged text is, however the
+ * model words the role this time; a changed one is when it still names the same role.
+ */
+function isInheritedJob(
+  job: NonNullable<PipelineRunState['inheritedJob']>,
+  jobDescription: string,
+  roleTitle: string,
+): boolean {
+  return (
+    job.jobDescription.trim() === jobDescription.trim() || labelsMatch(job.roleTitle, roleTitle)
+  );
 }
 
 /**
@@ -474,6 +520,9 @@ function inheritedFrom(
  * Unless `force` is set, a posting already applied to ends the run at `duplicate` before any LLM
  * call. The guard lives here because Analyze, Re-analyze and Try again all funnel through this
  * function. A job only saved for later isn't a duplicate: the run carries on with that record.
+ *
+ * One URL may list several jobs, so a record is kept or picked up only once the role is known, and
+ * a run that turns out to be about another job faces the guard after all.
  */
 export async function runAnalysis(
   tabId: number,
@@ -509,6 +558,7 @@ export async function runAnalysis(
         applicationId: null,
         applicationStage: null,
         saveKey: runId,
+        inheritedJob: null,
         sentResume: null,
         failure: null,
         duplicateOf: null,
@@ -516,22 +566,33 @@ export async function runAnalysis(
         ...inheritedFrom(replaced, tabUrl),
       }),
     },
-    async ({ run, signal, checkpoint }) => {
+    async ({ run, signal }) => {
       // The run's own Application is not a duplicate of itself.
-      const existing =
+      let existing =
         force || run.applicationId ? null : await findDuplicate(deps.backend, tabUrl, signal);
-
       if (existing && existing.stage !== 'saved') {
         return { status: 'duplicate', duplicateOf: existing };
-      }
-      if (existing) {
-        await checkpoint({ applicationId: existing.id, applicationStage: 'saved' });
       }
       // The lookup doesn't notice being superseded once its answer is in; no paid work after that.
       if (signal.aborted) return null;
 
       const jobInfo = await deps.backend.extractJob(jobDescription, signal);
-      return { status: STEP_STATUS.analysis.succeeded, jobInfo };
+      const analyzed = { status: STEP_STATUS.analysis.succeeded, jobInfo, inheritedJob: null };
+      const { inheritedJob } = run;
+      const own = { applicationId: null, applicationStage: null, saveKey: run.runId };
+      const inherits =
+        !inheritedJob || isInheritedJob(inheritedJob, jobDescription, jobInfo.roleTitle);
+
+      if (!inherits && !force) {
+        existing = await findDuplicate(deps.backend, tabUrl, signal);
+        if (existing && existing.stage !== 'saved') {
+          return { ...own, status: 'duplicate', duplicateOf: existing, inheritedJob: null };
+        }
+      }
+      if (existing && labelsMatch(existing.roleTitle, jobInfo.roleTitle)) {
+        return { ...analyzed, ...own, applicationId: existing.id, applicationStage: 'saved' };
+      }
+      return inherits ? analyzed : { ...analyzed, ...own };
     },
   );
 }

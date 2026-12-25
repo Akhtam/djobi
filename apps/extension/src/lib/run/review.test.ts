@@ -176,6 +176,7 @@ describe('reviewOf', () => {
       roleTitle: 'Engineer',
       stage: 'rejected' as const,
       createdAt: '2026-01-04T00:00:00.000Z',
+      appliedAt: '2026-01-04T00:00:00.000Z',
       count: 2,
     };
 

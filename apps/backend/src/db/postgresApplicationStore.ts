@@ -3,6 +3,7 @@
  * parsing, the duplicate summary and atomic note edits.
  */
 import {
+  appliedAt,
   ApplicationListItemSchema,
   ApplicationSchema,
   ApplicationStageSchema,
@@ -221,6 +222,7 @@ async function getApplicationDuplicateSummary(
       roleTitle: applications.roleTitle,
       stage: applications.stage,
       createdAt: applications.createdAt,
+      stageHistory: applications.stageHistory,
       count: sql<number>`count(*) over (partition by ${onlySaved})`.mapWith(Number),
     })
     .from(applications)
@@ -239,14 +241,20 @@ async function getApplicationDuplicateSummary(
     .limit(1);
 
   if (!row) return { count: 0, latest: null };
+  const tracking = ApplicationSchema.pick({
+    stage: true,
+    createdAt: true,
+    stageHistory: true,
+  }).parse({ ...row, createdAt: row.createdAt.toISOString() });
   return {
     count: row.count,
     latest: {
       id: row.id,
       company: row.company,
       roleTitle: row.roleTitle,
-      stage: ApplicationStageSchema.parse(row.stage),
-      createdAt: row.createdAt.toISOString(),
+      stage: tracking.stage,
+      createdAt: tracking.createdAt,
+      appliedAt: appliedAt(tracking),
     },
   };
 }

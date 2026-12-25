@@ -205,6 +205,7 @@ describe('httpBackendClient', () => {
         roleTitle: 'Engineer',
         stage: 'phone_screen',
         createdAt: '2026-08-18T00:00:00.000Z',
+        appliedAt: '2026-08-18T00:00:00.000Z',
       },
     };
     respondWith(summary);
@@ -223,6 +224,7 @@ describe('httpBackendClient', () => {
         roleTitle: 'Engineer',
         stage: 'applied',
         createdAt: 'now',
+        appliedAt: 'now',
       },
     },
     { count: 1, latest: null },

@@ -317,6 +317,23 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
       expect(summary).toMatchObject({ count: 1, latest: { id: older.id, stage: 'rejected' } });
     });
 
+    it('says when the candidate applied, which may be long after the job was saved', async () => {
+      const { id, application } = await store.create(USER_A, newApplication({ stage: 'saved' }));
+      const latest = async () =>
+        (await store.duplicateSummary(USER_A, 'https://example.com/jobs/1')).latest;
+      expect(await latest()).toMatchObject({ createdAt: application!.createdAt, appliedAt: null });
+
+      await afterAMoment();
+      await store.setStage(USER_A, id, 'applied');
+      const sentAt = (await store.byId(USER_A, id))!.stageHistory[1]!.at;
+      await afterAMoment();
+      await store.setStage(USER_A, id, 'onsite');
+      expect(await latest()).toMatchObject({
+        createdAt: application!.createdAt,
+        appliedAt: sentAt,
+      });
+    });
+
     it('puts an application already sent ahead of a newer one only saved for later', async () => {
       const sent = await store.create(USER_A, newApplication({ stage: 'applied' }));
       await afterAMoment();

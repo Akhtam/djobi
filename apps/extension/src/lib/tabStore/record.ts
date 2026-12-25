@@ -69,6 +69,7 @@ type StoredPipelineRun = Omit<
   | 'failure'
   | 'previous'
   | 'saveKey'
+  | 'inheritedJob'
   | 'sentResume'
   | 'applicationStage'
 > & {
@@ -83,6 +84,7 @@ type StoredPipelineRun = Omit<
   /** Absent on runs written before a run kept the one it replaces, or what it sent. */
   previous?: PipelineRunState | null;
   saveKey?: string;
+  inheritedJob?: PipelineRunState['inheritedJob'];
   sentResume?: PipelineRunState['sentResume'];
   applicationStage?: PipelineRunState['applicationStage'];
 };
@@ -133,6 +135,7 @@ export async function read(tabId: number): Promise<TabState> {
           coverage: state.run.coverage ?? [],
           previous: state.run.previous ?? null,
           saveKey: state.run.saveKey ?? state.run.runId ?? `legacy:${tabId}`,
+          inheritedJob: state.run.inheritedJob ?? null,
           sentResume: state.run.sentResume ?? null,
           applicationStage:
             state.run.applicationStage ?? (state.run.applicationId ? 'applied' : null),

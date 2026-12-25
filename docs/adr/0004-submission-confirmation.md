@@ -17,15 +17,18 @@ saving can lose the record. Response rates and the wait for a reply also depend 
 Pressing Submit records the Application at once in the `saved` Stage, with the answers as the form held
 them. It moves to `applied` when either
 
-- the page confirms it within 10 minutes: confirmation wording appears, or the form is gone for good
+- the page confirms it within 10 minutes: confirmation wording appears
   (`content/submissionConfirmation.ts`); or
 - the candidate says so in the panel, which asks while the submission is pending.
 
 Clicking **Save application** in the panel is the candidate saying they applied, so it records `applied`.
+Retrying a save that Submit started is not: it records `saved` and still asks.
 The move is conditional on the row still being `saved`, so it can't undo a Stage set on the dashboard.
 
 ## Consequences
 
+- The form disappearing is not a confirmation. The next page of a multi-page form, a review page and a
+  link back to the job list look the same.
 - A confirmation djobi can't read (another language, unusual wording) leaves a sent application in
   `saved` until the candidate answers.
 - The pending submission outlives the run, because the confirmation is often on another page.

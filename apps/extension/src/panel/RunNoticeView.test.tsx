@@ -22,14 +22,17 @@ describe('RunNoticeView', () => {
         company: 'Acme',
         roleTitle: 'Staff Engineer',
         stage: 'phone_screen',
-        createdAt: '2026-08-01T12:00:00.000Z',
+        createdAt: '2026-07-04T12:00:00.000Z',
+        appliedAt: '2026-08-01T12:00:00.000Z',
         count: 1,
       },
     };
     const onAction = vi.fn();
     render(<RunNoticeView notice={notice} onAction={onAction} />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('You already applied to this job on');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You already applied to this job on August 1, 2026.',
+    );
     expect(screen.getByRole('status')).toHaveTextContent('Staff Engineer at Acme');
     fireEvent.click(screen.getByRole('button', { name: 'Analyze and apply anyway' }));
     expect(onAction).toHaveBeenCalledWith('analyze-anyway');
@@ -46,7 +49,8 @@ describe('RunNoticeView', () => {
         company: 'Acme',
         roleTitle: 'Staff Engineer',
         stage: 'applied',
-        createdAt: '2026-08-01T12:00:00.000Z',
+        createdAt: '2026-07-04T12:00:00.000Z',
+        appliedAt: '2026-08-01T12:00:00.000Z',
         count: 3,
       },
     };

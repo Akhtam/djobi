@@ -6,7 +6,8 @@
  * it (`content/submissionConfirmation.ts`) or the candidate does, in the panel.
  */
 import { failureMessage } from '@djobi/shared';
-import type { SubmittedAnswer } from '../lib/messages';
+import type { ClaimResult, SubmittedAnswer } from '../lib/messages';
+import { STEP_STATUS } from '../lib/run';
 import { getPipelineRun, patchPipelineRun } from '../lib/tabStore/pipelineRun';
 import {
   beginSubmission,
@@ -30,15 +31,45 @@ export async function recordSubmission(
   const begun = await beginSubmission(tabId, runId, report.answers);
   if (!begun) return;
 
-  if (begun.needsSave) {
-    const applicationId = await runSaveApplication(tabId, deps, runId, undefined, 'saved');
-    // The reason a save failed is on the run, with a retry; there is no record to confirm.
-    await updateSubmission(tabId, (submission) => {
-      if (submission.runId !== runId) return submission;
-      return applicationId ? { ...submission, applicationId } : null;
-    });
-  }
+  if (begun.needsSave) await saveUnconfirmed(tabId, runId, deps);
+  else await settle(tabId, deps);
+}
+
+/** Records a pending submission's run as `saved`. */
+async function saveUnconfirmed(
+  tabId: number,
+  runId: string,
+  deps: PipelineDeps,
+  onClaimed?: (outcome: ClaimResult) => void,
+): Promise<void> {
+  const applicationId = await runSaveApplication(tabId, deps, runId, onClaimed, 'saved');
+  // A failed save can be retried from the run (see `saveFromPanel`), unless that is gone as well.
+  const canRetry = (await getPipelineRun(tabId))?.runId === runId;
+  await updateSubmission(tabId, (submission) => {
+    if (submission.runId !== runId) return submission;
+    if (applicationId) return { ...submission, applicationId };
+    return canRetry ? submission : null;
+  });
   await settle(tabId, deps);
+}
+
+/**
+ * The panel's Save. It is the candidate saying they applied — except when it retries the save that
+ * a press of the site's Submit started, which says no more than that press did.
+ */
+export async function saveFromPanel(
+  tabId: number,
+  deps: PipelineDeps = productionDeps,
+  runId?: string,
+  onClaimed?: (outcome: ClaimResult) => void,
+): Promise<void> {
+  const [run, submission] = await Promise.all([getPipelineRun(tabId), getPendingSubmission(tabId)]);
+  const retries =
+    run?.status === STEP_STATUS.save.failed &&
+    submission?.runId === run.runId &&
+    (runId === undefined || runId === run.runId);
+  if (retries) await saveUnconfirmed(tabId, run.runId, deps, onClaimed);
+  else await runSaveApplication(tabId, deps, runId, onClaimed);
 }
 
 /** Something shows the submission went out: the page itself, or the candidate saying so. */

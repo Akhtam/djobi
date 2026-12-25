@@ -53,8 +53,8 @@ export function RunNoticeView({
           <span className="state-icon">📮</span>
           <p>
             {notice.duplicate.count > 1
-              ? `You've already applied to this job ${notice.duplicate.count} times, most recently on ${formatAppliedDate(notice.duplicate.createdAt)}.`
-              : `You already applied to this job on ${formatAppliedDate(notice.duplicate.createdAt)}.`}
+              ? `You've already applied to this job ${notice.duplicate.count} times, most recently on ${formatAppliedDate(notice.duplicate)}.`
+              : `You already applied to this job on ${formatAppliedDate(notice.duplicate)}.`}
           </p>
           <p className="failure-detail">
             {notice.duplicate.roleTitle} at {notice.duplicate.company} ·{' '}

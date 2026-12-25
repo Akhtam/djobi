@@ -7,7 +7,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isUnauthorized } from '@djobi/http-client';
 import { isHttpUrl, type Application, type NewApplicationRequest } from '@djobi/shared';
-import { useManualLogFlow, type ManualLogPorts, type LoggedStage } from '@djobi/manual-log';
+import {
+  savedForLater,
+  useManualLogFlow,
+  type ManualLogPorts,
+  type LoggedStage,
+} from '@djobi/manual-log';
 import type { DashboardClient } from '../lib/dashboardClient';
 import { useRemoteProfile } from '../lib/dashboardSession';
 import { formatDate } from '../lib/format';
@@ -15,12 +20,15 @@ import { formatDate } from '../lib/format';
 export function NewApplication({
   client,
   onCreate,
+  onMarkApplied,
   onSaved,
   onClose,
   onUnauthorized,
 }: {
   client: DashboardClient;
   onCreate: (payload: NewApplicationRequest, idempotencyKey: string) => Promise<Application | null>;
+  /** Moves a job saved for later to `applied`; resolves with whether it landed. */
+  onMarkApplied: (id: string) => Promise<boolean>;
   onSaved: () => void;
   onClose: () => void;
   onUnauthorized: () => void;
@@ -37,6 +45,7 @@ export function NewApplication({
     extractJob: (jobDescription) => client.extractJob(jobDescription),
     findApplicationDuplicates: (jobUrl) => client.findApplicationDuplicates(jobUrl),
     save: async (payload, idempotencyKey) => (await onCreate(payload, idempotencyKey)) !== null,
+    markApplied: onMarkApplied,
     handleError: (error, step) => {
       if (step === 'extract' && isUnauthorized(error)) {
         onUnauthorized();
@@ -110,6 +119,9 @@ export function NewApplication({
   const reviewing =
     state.kind === 'extracted' || state.kind === 'saving' || state.kind === 'save-error';
   const extracting = state.kind === 'extracting';
+  const found = reviewing ? state.duplicate : null;
+  const saved = savedForLater(found, roleTitle);
+  const duplicate = found?.stage === 'saved' ? null : found;
 
   return (
     <div
@@ -186,12 +198,18 @@ export function NewApplication({
               </button>
             </div>
 
-            {state.duplicate ? (
+            {saved ? (
+              <div className="new-application__duplicate" role="status">
+                <strong>Saved on {formatDate(saved.createdAt)}</strong>
+                <span>Logging this job marks it as applied.</span>
+              </div>
+            ) : null}
+            {duplicate ? (
               <div className="new-application__duplicate" role="alert">
                 <strong>Already in your dashboard</strong>
                 <span>
-                  Logged {state.duplicate.count} {state.duplicate.count === 1 ? 'time' : 'times'},
-                  most recently {formatDate(state.duplicate.createdAt)}.
+                  Logged {duplicate.count} {duplicate.count === 1 ? 'time' : 'times'}, most recently{' '}
+                  {formatDate(duplicate.appliedAt ?? duplicate.createdAt)}.
                 </span>
               </div>
             ) : null}
@@ -237,11 +255,7 @@ export function NewApplication({
                 className="button button--primary new-application__submit"
                 disabled={saving || !company.trim() || !roleTitle.trim()}
               >
-                {saving
-                  ? 'Logging application…'
-                  : state.duplicate
-                    ? 'Log it anyway'
-                    : 'Log application'}
+                {saving ? 'Logging application…' : duplicate ? 'Log it anyway' : 'Log application'}
               </button>
               <button
                 type="button"

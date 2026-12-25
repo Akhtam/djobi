@@ -72,7 +72,8 @@ export function ApplicationsList({
    */
   onSortChange: (sort: 'oldest' | undefined) => void;
   onShowMore: (shown: number) => void;
-  onStageChange: (id: string, stage: ApplicationStage) => void;
+  /** Resolves with whether the change landed. */
+  onStageChange: (id: string, stage: ApplicationStage) => Promise<boolean>;
   onCreateApplication: (
     payload: NewApplicationRequest,
     idempotencyKey: string,
@@ -328,6 +329,7 @@ export function ApplicationsList({
         <NewApplication
           client={client}
           onCreate={onCreateApplication}
+          onMarkApplied={(id) => onStageChange(id, 'applied')}
           onSaved={closeLogApplication}
           onClose={closeLogApplication}
           onUnauthorized={onUnauthorized}

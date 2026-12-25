@@ -5,7 +5,7 @@
  * this file supplies the client adapter, the follow-the-tab URL prefill and the UI.
  */
 import { isHttpUrl, type Profile } from '@djobi/shared';
-import { useManualLogFlow, type ManualLogPorts } from '@djobi/manual-log';
+import { savedForLater, useManualLogFlow, type ManualLogPorts } from '@djobi/manual-log';
 import { useEffect, useState } from 'react';
 import type { BackendClient } from '../lib/backendClient';
 import { formatAppliedDate } from '../lib/format';
@@ -37,6 +37,10 @@ export function LogApplication({
     findApplicationDuplicates: (jobUrl, signal) => client.findApplicationDuplicates(jobUrl, signal),
     save: async (payload, idempotencyKey) => {
       await client.saveApplication(payload, idempotencyKey);
+      return true;
+    },
+    markApplied: async (id) => {
+      await client.setApplicationStage(id, 'applied', 'saved');
       return true;
     },
     handleError: () => false,
@@ -106,7 +110,8 @@ export function LogApplication({
   // than as three near-identical blocks.
   if (state.kind === 'extracted' || state.kind === 'saving' || state.kind === 'save-error') {
     const saving = state.kind === 'saving';
-    const duplicate = state.duplicate;
+    const saved = savedForLater(state.duplicate, roleTitle);
+    const duplicate = state.duplicate?.stage === 'saved' ? null : state.duplicate;
 
     return (
       <div className="review">
@@ -115,13 +120,18 @@ export function LogApplication({
           <h2>Check the details</h2>
         </div>
 
+        {saved && (
+          <p className="hint" role="status">
+            You saved this job on {formatAppliedDate(saved)}. Logging it marks it as applied.
+          </p>
+        )}
         {duplicate && (
           <div className="state error" role="alert">
             <span className="state-icon error">📮</span>
             <p>
               {duplicate.count > 1
-                ? `You've already logged this job ${duplicate.count} times, most recently on ${formatAppliedDate(duplicate.createdAt)}.`
-                : `You already logged this job on ${formatAppliedDate(duplicate.createdAt)}.`}
+                ? `You've already logged this job ${duplicate.count} times, most recently on ${formatAppliedDate(duplicate)}.`
+                : `You already logged this job on ${formatAppliedDate(duplicate)}.`}
             </p>
           </div>
         )}

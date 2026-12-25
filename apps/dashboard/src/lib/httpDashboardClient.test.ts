@@ -133,6 +133,7 @@ describe('manual application calls', () => {
         roleTitle: sample.roleTitle,
         stage: sample.stage,
         createdAt: sample.createdAt,
+        appliedAt: sample.createdAt,
       },
     };
     const fetchMock = stubFetch({ jsonBody: summary });

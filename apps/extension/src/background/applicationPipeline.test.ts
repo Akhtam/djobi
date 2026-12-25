@@ -514,6 +514,7 @@ describe('preparing a run', () => {
       duplicateOf: null,
       previous: null,
       saveKey: expect.any(String),
+      inheritedJob: null,
       applicationStage: null,
       sentResume: null,
     });
@@ -1852,7 +1853,7 @@ describe('runAnalysis', () => {
         latest: {
           id: 'saved-1',
           company: 'Acme',
-          roleTitle: 'Engineer',
+          roleTitle: 'Senior Engineer',
           stage: 'saved',
           createdAt: LATER,
         },
@@ -1868,6 +1869,130 @@ describe('runAnalysis', () => {
     expect(deps.backend.updateApplication).toHaveBeenCalledWith('saved-1', expect.anything());
     // Only out of `saved`: a Stage the candidate has since moved it to stands.
     expect(deps.backend.setApplicationStage).toHaveBeenCalledWith('saved-1', 'applied', 'saved');
+  });
+});
+
+describe('several jobs on one page, told apart by nothing in the URL that counts', () => {
+  const BACKEND_URL = 'https://acme.com/careers#backend';
+  const FRONTEND_URL = 'https://acme.com/careers#frontend';
+  const frontend = { ...jobInfo, roleTitle: 'Frontend Engineer' };
+  const onFile = (id: string, roleTitle: string, stage: 'applied' | 'saved') =>
+    vi.fn().mockResolvedValue({
+      count: 1,
+      latest: { id, company: 'Acme', roleTitle, stage, createdAt: LATER },
+    });
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    stubChrome();
+    await seedReviewRun(7, [emailField], BACKEND_URL);
+    await runFill(7, profile, makeDeps());
+    await runSaveApplication(7, makeDeps());
+  });
+
+  it('says the page was already applied from, and leaves the first record alone', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue(frontend),
+      findApplicationDuplicates: onFile('application-1', 'Senior Engineer', 'applied'),
+    });
+    await runAnalysis(7, FRONTEND_URL, 'The frontend posting', deps);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'duplicate',
+      applicationId: null,
+      duplicateOf: { id: 'application-1' },
+    });
+
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps, true);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    expect(deps.backend.updateApplication).not.toHaveBeenCalled();
+    expect(deps.backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ roleTitle: 'Frontend Engineer', stage: 'applied' }),
+      (await getPipelineRun(7))!.saveKey,
+    );
+  });
+
+  it('never reuses the first job’s create key, which would overwrite its record', async () => {
+    const { saveKey } = (await getPipelineRun(7))!;
+    const deps = makeDeps({ extractJob: vi.fn().mockResolvedValue(frontend) });
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    expect(vi.mocked(deps.backend.saveApplication).mock.calls[0]![1]).not.toBe(saveKey);
+  });
+
+  it('still tells them apart after an attempt that never got as far as the role', async () => {
+    await runAnalysis(
+      7,
+      FRONTEND_URL,
+      'The frontend posting',
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(new Error('down')) }),
+    );
+    const deps = makeDeps({ extractJob: vi.fn().mockResolvedValue(frontend) });
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps);
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'review', applicationId: null });
+  });
+
+  it('takes an unchanged posting for the same job, however the model words the role', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue({ ...jobInfo, roleTitle: 'Sr. Engineer' }),
+    });
+    await runAnalysis(7, BACKEND_URL, 'Senior Engineer at Acme...', deps);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'analyzed',
+      applicationId: 'application-1',
+    });
+  });
+
+  it('does not apply onto another role that was saved for later', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue(frontend),
+      findApplicationDuplicates: onFile('saved-1', 'Senior Engineer', 'saved'),
+    });
+    await runAnalysis(8, FRONTEND_URL, 'The frontend posting', deps);
+    expect(await getPipelineRun(8)).toMatchObject({ status: 'analyzed', applicationId: null });
+  });
+});
+
+describe('an Application deleted on the dashboard', () => {
+  const gone = () => new HttpError('http', '/applications/application-1', 'not found', 404);
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    stubChrome();
+    await seedReviewRun(7, [emailField], JOB_URL);
+    await runFill(7, profile, makeDeps());
+    await runSaveApplication(7, makeDeps());
+    await runFill(7, profile, makeDeps());
+  });
+
+  it('is recorded anew by the next save', async () => {
+    const deps = makeDeps({
+      updateApplication: vi.fn().mockRejectedValue(gone()),
+      saveApplication: vi.fn().mockResolvedValue({ id: 'application-2' }),
+    });
+    expect(await runSaveApplication(7, deps)).toBe('application-2');
+    expect(deps.backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'applied' }),
+      expect.any(String),
+    );
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'saved',
+      applicationId: 'application-2',
+      applicationStage: 'applied',
+    });
+  });
+
+  it('is not mistaken for a save that failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const deps = makeDeps({ updateApplication: vi.fn().mockRejectedValue(new Error('down')) });
+    expect(await runSaveApplication(7, deps)).toBeNull();
+    expect(deps.backend.saveApplication).not.toHaveBeenCalled();
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'save-error',
+      applicationId: 'application-1',
+    });
   });
 });
 

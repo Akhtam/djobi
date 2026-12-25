@@ -284,6 +284,8 @@ reviewable yet back to the run it replaced, or to no run. The table has the full
 - Seeds a fresh run (`mode: replace`, `cancellation: supersede`).
 - `findDuplicate` (`GET /applications?jobUrl&response=compact`, skipped when `force`). Already applied
   → stop. No LLM call is made.
+- One URL may list several jobs. A record taken over from an earlier run, or saved for later, is kept
+  only if the posting text is unchanged or the role is the same; otherwise the guard runs after all.
 - `backend.extractJob(jd, signal)`. The panel's `FitReport` then compares the requirements with the
   Profile, so the candidate can stop, save the job for later, or tailor.
 
@@ -314,7 +316,8 @@ reviewable yet back to the run it replaced, or to no run. The table has the full
 - Can't be cancelled on purpose: aborting mid-request can't tell you whether the row was written.
 - Fetches the Profile fresh (best-effort) → `autofillApplicationPayload`.
 - No `applicationId` yet → `POST /applications` with `idempotency-key: saveKey`. Otherwise →
-  `PATCH /applications/:id`, and the Stage moves only from `saved` to `applied`.
+  `PATCH /applications/:id`, and the Stage moves only from `saved` to `applied`. A 404 there means the
+  candidate deleted the Application, so a new one is created.
 - Announces the save: toolbar badge plus on-page toast.
 
 ### Submission (`background/submission.ts`)

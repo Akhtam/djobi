@@ -10,6 +10,7 @@ import {
   type BackendRoutes,
 } from '@djobi/http-client';
 import {
+  appliedAt,
   type ExtractedProfile,
   type AddApplicationNoteRequest,
   AddApplicationNoteResultSchema,
@@ -331,6 +332,7 @@ export function createFixtureDashboardClient(
               roleTitle: latest.roleTitle,
               stage: latest.stage,
               createdAt: latest.createdAt,
+              appliedAt: appliedAt(latest),
             }
           : null,
       });

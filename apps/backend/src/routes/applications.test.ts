@@ -126,6 +126,7 @@ describe('GET /applications', () => {
         roleTitle: sampleApplication.roleTitle,
         stage: sampleApplication.stage,
         createdAt: sampleApplication.createdAt,
+        appliedAt: sampleApplication.createdAt,
       },
     });
   });

@@ -59,6 +59,7 @@ export function pipelineRunFixture(overrides: Partial<PipelineRunState> = {}): P
     applicationId: null,
     applicationStage: null,
     saveKey: 'run-1',
+    inheritedJob: null,
     sentResume: null,
     duplicateOf: null,
     previous: null,

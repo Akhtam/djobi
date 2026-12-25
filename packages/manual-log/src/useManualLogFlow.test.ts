@@ -21,6 +21,7 @@ function ports(overrides: Partial<ManualLogPorts> = {}): ManualLogPorts {
     extractJob: vi.fn().mockResolvedValue(jobInfo),
     findApplicationDuplicates: vi.fn().mockResolvedValue({ count: 0, latest: null }),
     save: vi.fn().mockResolvedValue(true),
+    markApplied: vi.fn().mockResolvedValue(true),
     handleError: vi.fn().mockReturnValue(false),
     ...overrides,
   };
@@ -159,6 +160,59 @@ describe('useManualLogFlow', () => {
       source: 'manual',
     });
     expect(sentKey).toBe(idempotencyKey);
+  });
+
+  describe('a job that was saved for later', () => {
+    const savedBefore = (roleTitle = 'Platform Engineer') => ({
+      findApplicationDuplicates: vi.fn().mockResolvedValue({
+        count: 1,
+        latest: {
+          id: 'saved-1',
+          company: 'Acme',
+          roleTitle,
+          stage: 'saved',
+          createdAt: '2026-08-01T00:00:00.000Z',
+          appliedAt: null,
+        },
+      }),
+    });
+
+    async function log(client: ManualLogPorts, stage?: 'saved') {
+      const { result } = renderHook(() => useManualLogFlow(client));
+      await act(async () => {
+        await result.current.extract('https://example.com/jobs/1', 'Posting text');
+      });
+      await act(async () => {
+        await result.current.save(profile, 'Acme', 'Platform Engineer', stage);
+      });
+      return result.current.state;
+    }
+
+    it('is marked as applied when it is logged, not recorded a second time', async () => {
+      const client = ports(savedBefore());
+      expect(await log(client)).toMatchObject({ kind: 'saved', stage: 'applied' });
+      expect(client.markApplied).toHaveBeenCalledWith('saved-1');
+      expect(client.save).not.toHaveBeenCalled();
+    });
+
+    it('is left as it is when it is saved for later again', async () => {
+      const client = ports(savedBefore());
+      expect(await log(client, 'saved')).toMatchObject({ kind: 'saved', stage: 'saved' });
+      expect(client.markApplied).not.toHaveBeenCalled();
+      expect(client.save).not.toHaveBeenCalled();
+    });
+
+    it('is not touched by logging another role from the same page', async () => {
+      const client = ports(savedBefore('Designer'));
+      await log(client);
+      expect(client.markApplied).not.toHaveBeenCalled();
+      expect(client.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('can be tried again when it could not be marked', async () => {
+      const client = ports({ ...savedBefore(), markApplied: vi.fn().mockResolvedValue(false) });
+      expect(await log(client)).toMatchObject({ kind: 'save-error' });
+    });
   });
 
   it('saves a job for later in the saved stage', async () => {

@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { userMessage } from '@djobi/http-client';
 import {
+  labelsMatch,
   findDuplicate,
   manualApplicationPayload,
   type DuplicateApplication,
@@ -59,11 +60,26 @@ export interface ManualLogPorts extends DuplicateLookup {
    * Saves the manual Application, resolving to whether it landed. A throw is treated like `false`.
    */
   save(payload: NewApplicationRequest, idempotencyKey: string): Promise<boolean>;
+  /** Moves a job saved for later to `applied`, resolving like {@link ManualLogPorts.save}. */
+  markApplied(id: string): Promise<boolean>;
   /**
    * Called on an `extract`/`save` failure. Return `true` if the caller handled it (e.g. dashboard
    * sign-in redirect on 401) to skip the error state; `false` to show `userMessage(error)`.
    */
   handleError(error: unknown, step: 'extract' | 'save'): boolean;
+}
+
+/**
+ * The Application `roleTitle` was saved for later as, if any: logging it continues on that record.
+ * The role has to match, because one page may list several jobs.
+ */
+export function savedForLater(
+  duplicate: DuplicateApplication | null,
+  roleTitle: string,
+): DuplicateApplication | null {
+  return duplicate?.stage === 'saved' && labelsMatch(duplicate.roleTitle, roleTitle)
+    ? duplicate
+    : null;
 }
 
 /**
@@ -119,7 +135,7 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
   }
 
   /**
-   * Saves the review as a manual Application with the candidate's `company`/`roleTitle`. No-op
+   * Saves the review as a manual Application, or onto the job saved for later, with the candidate's `company`/`roleTitle`. No-op
    * outside `extracted`/`save-error`.
    */
   async function save(
@@ -143,8 +159,15 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
       stage,
     });
 
+    async function record(): Promise<boolean> {
+      const existing = savedForLater(review.duplicate, roleTitle);
+      if (!existing) return ports.save(payload, review.idempotencyKey);
+      // Its content stays: it may hold the resume and answers of a submission nobody confirmed.
+      return stage === 'saved' || ports.markApplied(existing.id);
+    }
+
     try {
-      const landed = await ports.save(payload, review.idempotencyKey);
+      const landed = await record();
       if (landed) {
         setState({ kind: 'saved', company: company.trim(), roleTitle: roleTitle.trim(), stage });
       } else if (!ports.handleError(new Error(SAVE_FAILED_MESSAGE), 'save')) {

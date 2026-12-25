@@ -7,13 +7,17 @@ import { recordReport } from './detectedFields';
 import type { Reply } from './messageListener';
 import { runQuickFill } from './quickFill';
 import { clearSavedBadge } from './saveBadge';
-import { confirmSubmission, dismissSubmission, recordSubmission } from './submission';
+import {
+  confirmSubmission,
+  dismissSubmission,
+  recordSubmission,
+  saveFromPanel,
+} from './submission';
 import {
   cancelRun,
   productionDeps,
   runAnalysis,
   runFill,
-  runSaveApplication,
   runSaveForLater,
   runTailor,
   type PipelineDeps,
@@ -74,7 +78,7 @@ export async function handleTypedMessage(
 
     case 'START_SAVE_APPLICATION':
       return claimed('save', (onClaimed) =>
-        runSaveApplication(message.tabId, deps, message.expectedRunId, onClaimed),
+        saveFromPanel(message.tabId, deps, message.expectedRunId, onClaimed),
       );
 
     case 'CANCEL_RUN':
