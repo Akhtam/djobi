@@ -30,6 +30,7 @@ function client(overrides: Partial<DashboardClient> = {}): DashboardClient {
   return {
     listApplications: () => Promise.resolve([structuredClone(application)]),
     getPostingText: () => Promise.resolve(null),
+    getSentResume: () => Promise.resolve(null),
     extractJob: () => Promise.resolve(structuredClone(application.jobInfo)),
     createApplication: () => Promise.resolve(structuredClone(application)),
     findApplicationDuplicates: () => Promise.resolve({ count: 0, latest: null }),

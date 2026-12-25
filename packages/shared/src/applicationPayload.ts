@@ -24,6 +24,8 @@ export interface ManualApplicationSource {
   /** The candidate's edits to the extracted company/role — win over the extraction's own values. */
   company: string;
   roleTitle: string;
+  /** `saved` for a job kept for later; `applied` otherwise. */
+  stage?: 'saved' | 'applied';
 }
 
 /**
@@ -49,6 +51,7 @@ export function manualApplicationPayload(
     tailoredResume: resume,
     answers: [],
     source: 'manual',
+    stage: source.stage ?? 'applied',
     rawDescription: source.jobDescription.trim(),
     requirementEvidence: requirementEvidence(resume, jobInfo, profile),
     bulletProvenance: bulletProvenance(resume, profile),

@@ -82,7 +82,9 @@ export function LogApplication({
       <div className="state success" role="status">
         <span className="state-icon success">✅</span>
         <p>
-          Logged {state.roleTitle} at {state.company}.
+          {state.stage === 'saved'
+            ? `Saved ${state.roleTitle} at ${state.company} for later.`
+            : `Logged ${state.roleTitle} at ${state.company}.`}
         </p>
         <button type="button" className="btn-primary" onClick={reset}>
           Log another
@@ -162,6 +164,14 @@ export function LogApplication({
         >
           {saving && <span className="spinner" />}
           {saving ? 'Logging…' : duplicate ? 'Log it anyway' : 'Log application'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => void flow.save(profile, company, roleTitle, 'saved')}
+          disabled={saving || !company.trim() || !roleTitle.trim()}
+        >
+          Save for later
         </button>
         <button
           type="button"

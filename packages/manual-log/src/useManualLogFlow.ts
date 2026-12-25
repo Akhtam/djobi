@@ -40,6 +40,9 @@ export interface ManualLogReview {
   source: { jobUrl: string; jobDescription: string };
 }
 
+/** What logging says about the job: applied to, or kept for later. */
+export type LoggedStage = 'applied' | 'saved';
+
 export type ManualLogState =
   | { kind: 'form' }
   | { kind: 'extracting' }
@@ -47,7 +50,7 @@ export type ManualLogState =
   | ({ kind: 'extracted' } & ManualLogReview)
   | ({ kind: 'saving' } & ManualLogReview)
   | ({ kind: 'save-error'; message: string } & ManualLogReview)
-  | { kind: 'saved'; company: string; roleTitle: string };
+  | { kind: 'saved'; company: string; roleTitle: string; stage: LoggedStage };
 
 /** The backend methods this flow needs; each app passes its client or a thin adapter. */
 export interface ManualLogPorts extends DuplicateLookup {
@@ -72,7 +75,12 @@ const SAVE_FAILED_MESSAGE = 'Something went wrong logging the application.';
 export interface ManualLogFlow {
   state: ManualLogState;
   extract: (jobUrl: string, jobDescription: string) => Promise<JobInfo | null>;
-  save: (profile: Profile, company: string, roleTitle: string) => Promise<void>;
+  save: (
+    profile: Profile,
+    company: string,
+    roleTitle: string,
+    stage?: LoggedStage,
+  ) => Promise<void>;
   backToForm: () => void;
 }
 
@@ -114,7 +122,12 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
    * Saves the review as a manual Application with the candidate's `company`/`roleTitle`. No-op
    * outside `extracted`/`save-error`.
    */
-  async function save(profile: Profile, company: string, roleTitle: string): Promise<void> {
+  async function save(
+    profile: Profile,
+    company: string,
+    roleTitle: string,
+    stage: LoggedStage = 'applied',
+  ): Promise<void> {
     if (state.kind !== 'extracted' && state.kind !== 'save-error') return;
     const review = state;
     // Spread first: a trailing `...review` would put its old `kind` back and the state would never
@@ -127,12 +140,13 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
       jobInfo: review.jobInfo,
       company,
       roleTitle,
+      stage,
     });
 
     try {
       const landed = await ports.save(payload, review.idempotencyKey);
       if (landed) {
-        setState({ kind: 'saved', company: company.trim(), roleTitle: roleTitle.trim() });
+        setState({ kind: 'saved', company: company.trim(), roleTitle: roleTitle.trim(), stage });
       } else if (!ports.handleError(new Error(SAVE_FAILED_MESSAGE), 'save')) {
         setState({ ...review, kind: 'save-error', message: SAVE_FAILED_MESSAGE });
       }

@@ -45,6 +45,22 @@ describe('log application', () => {
     });
   });
 
+  it('saves a job for later instead of logging it as applied to', async () => {
+    const client = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
+    const { user } = renderDashboard({ client });
+    await user.click(await screen.findByRole('button', { name: 'Log application' }));
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Job posting URL' }),
+      'https://example.com/jobs/later',
+    );
+    await user.type(screen.getByRole('textbox', { name: 'Job description' }), 'A posting.');
+    await user.click(screen.getByRole('button', { name: 'Extract job details' }));
+    await user.click(await screen.findByRole('button', { name: 'Save for later' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect((await client.listApplications())[0]).toMatchObject({ stage: 'saved' });
+  });
+
   it('reports a failed save in the modal instead of leaving the candidate with no feedback', async () => {
     const base = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
     const client: DashboardClient = {

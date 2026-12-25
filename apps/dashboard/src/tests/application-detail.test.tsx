@@ -3,7 +3,7 @@
  * and rollback behavior for these same controls lives in `application-mutations` instead — this
  * file is the happy-path UI.
  */
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { HttpError } from '@djobi/http-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureDashboardClient, type DashboardClient } from '../lib/dashboardClient';
@@ -359,5 +359,86 @@ describe('what the analysis read, and what it found', () => {
     expect(screen.getByText('Deep JVM experience').closest('li')).not.toHaveTextContent(
       /Unconfirmed|No evidence|Dropped from resume|Skill only/,
     );
+  });
+});
+
+describe('stage history and waiting', () => {
+  const day = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  const waiting = {
+    ...structuredClone(fixtureApplications[0]!),
+    id: 'app-waiting',
+    stage: 'applied' as const,
+    createdAt: ago(50),
+    stageHistory: [
+      { stage: 'saved' as const, at: ago(50) },
+      { stage: 'applied' as const, at: ago(45) },
+    ],
+  };
+
+  it('shows how the application got to its stage, a change just made included', async () => {
+    const client = createFixtureDashboardClient([waiting]);
+    const { user } = renderDashboard({ client, hash: '#/applications/app-waiting' });
+    const history = await screen.findByRole('list', { name: 'Stage history' });
+    expect(
+      within(history)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([expect.stringMatching(/^Saved/), expect.stringMatching(/^Applied/)]);
+
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Application stage' }),
+      'phone_screen',
+    );
+    await waitFor(() => expect(within(history).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(history).getAllByRole('listitem')[2]).toHaveTextContent(/^Phone screen/);
+  });
+
+  it('offers to close a wait that has gone on for over a month, here and in the list', async () => {
+    const client = createFixtureDashboardClient([waiting]);
+    const { user } = renderDashboard({ client });
+    expect(await screen.findByText('45 days without a reply')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: waiting.roleTitle }));
+
+    await user.click(await screen.findByRole('button', { name: 'Mark as no reply' }));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Application stage' })).toHaveValue('no_reply'),
+    );
+    expect(screen.queryByText('45 days without a reply')).not.toBeInTheDocument();
+  });
+});
+
+describe('the PDF that was sent', () => {
+  beforeEach(() => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:sent'), revokeObjectURL: vi.fn() });
+  });
+
+  const open = async (sent: () => Promise<ArrayBuffer | null>) => {
+    const getSentResume = vi.fn(sent);
+    const client = { ...createFixtureDashboardClient(fixtureApplications), getSentResume };
+    const { user } = renderDashboard({ client, hash: '#/applications/app-brex' });
+    await user.click(await screen.findByRole('tab', { name: 'Materials' }));
+    await user.click(screen.getByRole('button', { name: 'Show the PDF you sent' }));
+    expect(getSentResume).toHaveBeenCalledWith('app-brex');
+  };
+
+  it('is rendered again on request', async () => {
+    await open(() => Promise.resolve(new Uint8Array([37, 80, 68, 70]).buffer));
+    expect(await screen.findByTitle('Resume as sent')).toHaveAttribute('src', 'blob:sent');
+  });
+
+  it('says so when no resume was attached through djobi', async () => {
+    await open(() => Promise.resolve(null));
+    expect(await screen.findByText(/has no resume on record as sent/)).toBeInTheDocument();
+  });
+
+  it('says so when it could not be rendered', async () => {
+    await open(() => Promise.reject(new Error('down')));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn’t render/);
+  });
+
+  it('asks to sign in again on a 401', async () => {
+    await open(() => Promise.reject(new HttpError('http', '/applications', 'failed (401)', 401)));
+    expect(await screen.findByLabelText(/password/i)).toBeInTheDocument();
   });
 });

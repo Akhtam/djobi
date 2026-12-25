@@ -1,6 +1,7 @@
 import { ApplicationStageSchema } from '@djobi/shared';
 import { describe, expect, it } from 'vitest';
 import {
+  daysWithoutReply,
   IN_PROGRESS_STAGES,
   STAGE_FILTERS,
   STAGES,
@@ -75,5 +76,36 @@ describe('STAGE_FILTERS', () => {
       if (stage === 'rejected_ats') continue;
       expect(stageFilterOf(stage)).toBe(stage);
     }
+  });
+});
+
+describe('daysWithoutReply', () => {
+  const now = new Date('2026-06-30T12:00:00.000Z');
+  const applied = {
+    stage: 'applied' as const,
+    createdAt: '2026-05-01T12:00:00.000Z',
+    stageHistory: [],
+  };
+
+  it('counts from when the candidate applied, not from when the job was saved', () => {
+    const later = {
+      ...applied,
+      stageHistory: [
+        { stage: 'saved' as const, at: '2026-05-01T12:00:00.000Z' },
+        { stage: 'applied' as const, at: '2026-05-21T12:00:00.000Z' },
+      ],
+    };
+    expect(daysWithoutReply(later, now)).toBe(40);
+  });
+
+  it('falls back to the save date for an application older than the history', () => {
+    expect(daysWithoutReply(applied, now)).toBe(60);
+  });
+
+  it('says nothing before thirty days, or once anything has been heard or decided', () => {
+    expect(daysWithoutReply({ ...applied, createdAt: '2026-06-01T12:00:00.000Z' }, now)).toBeNull();
+    expect(daysWithoutReply({ ...applied, createdAt: '2026-05-31T12:00:00.000Z' }, now)).toBe(30);
+    expect(daysWithoutReply({ ...applied, stage: 'phone_screen' }, now)).toBeNull();
+    expect(daysWithoutReply({ ...applied, stage: 'saved' }, now)).toBeNull();
   });
 });

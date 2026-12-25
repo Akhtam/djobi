@@ -147,6 +147,7 @@ describe('useManualLogFlow', () => {
       kind: 'saved',
       company: 'Example Labs',
       roleTitle: 'Platform Engineer',
+      stage: 'applied',
     });
     expect(client.save).toHaveBeenCalledTimes(1);
     const [payload, sentKey] = vi.mocked(client.save).mock.calls[0];
@@ -158,6 +159,20 @@ describe('useManualLogFlow', () => {
       source: 'manual',
     });
     expect(sentKey).toBe(idempotencyKey);
+  });
+
+  it('saves a job for later in the saved stage', async () => {
+    const client = ports();
+    const { result } = renderHook(() => useManualLogFlow(client));
+    await act(async () => {
+      await result.current.extract('https://example.com/jobs/1', 'Posting text');
+    });
+    await act(async () => {
+      await result.current.save(profile, 'Example Labs', 'Platform Engineer', 'saved');
+    });
+
+    expect(vi.mocked(client.save).mock.calls[0][0]).toMatchObject({ stage: 'saved' });
+    expect(result.current.state).toMatchObject({ kind: 'saved', stage: 'saved' });
   });
 
   it('reports save-error with a generic message when the port resolves false', async () => {

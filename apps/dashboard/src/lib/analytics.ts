@@ -232,17 +232,19 @@ export function yearsOfExperienceDistribution(
  * Whether a posting ever came back, from its {@link ApplicationStage}:
  *
  * - `responded` — a screen, onsite, offer, or `rejected` (after contact).
- * - `no-response` — `rejected_ats`.
+ * - `no-response` — `rejected_ats`, or `no_reply` once the candidate gave up waiting.
  * - `pending` — `applied`; never counted as a "no".
  *
- * Relies on the candidate distinguishing `rejected` from `rejected_ats`. `stage` has no history, so
- * this says *whether* a posting responded, not how far or how fast.
+ * Relies on the candidate distinguishing `rejected` from `rejected_ats`. This
+ * reads the current stage alone, so it says *whether* a posting responded, not how far or how fast.
  */
 export type Outcome = 'responded' | 'no-response' | 'pending';
 
-export function outcomeOf(stage: ApplicationStage): Outcome {
+/** `null` for a job only saved: nothing was sent, so nothing can come back. */
+export function outcomeOf(stage: ApplicationStage): Outcome | null {
+  if (stage === 'saved') return null;
   if (stage === 'applied') return 'pending';
-  if (stage === 'rejected_ats') return 'no-response';
+  if (stage === 'rejected_ats' || stage === 'no_reply') return 'no-response';
   return 'responded';
 }
 
@@ -275,7 +277,7 @@ export function responseRate(applications: ApplicationListItem[]): ResponseRate 
     const outcome = outcomeOf(application.stage);
     if (outcome === 'responded') responded += 1;
     else if (outcome === 'no-response') noResponse += 1;
-    else pending += 1;
+    else if (outcome === 'pending') pending += 1;
   }
   const decided = responded + noResponse;
   return {

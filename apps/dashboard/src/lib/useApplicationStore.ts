@@ -78,6 +78,16 @@ interface Mutation<Result> {
   rollback(application: ApplicationListItem, previous: ApplicationListItem): ApplicationListItem;
 }
 
+/**
+ * `application` moved to `stage`, its history included. The time is this browser's until the next
+ * load brings the server's.
+ */
+function inStage(application: ApplicationListItem, stage: ApplicationStage): ApplicationListItem {
+  if (application.stage === stage) return application;
+  const change = { stage, at: new Date().toISOString() };
+  return { ...application, stage, stageHistory: [...application.stageHistory, change] };
+}
+
 export function useApplicationStore(client: DashboardClient): ApplicationStore {
   const [applications, setApplications] = useState<ApplicationListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -232,12 +242,15 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
       mutate({
         id,
         slot: 'stage',
-        apply: (a) => ({ ...a, stage }),
+        apply: (a) => inStage(a, stage),
         write: () => client.updateStage(id, stage),
-        reconcile: (a, result) => ({ ...a, stage: result.stage }),
+        reconcile: (a, result) => inStage(a, result.stage),
         // Only if this mutation's Stage is still the one showing. A newer click has already put its
         // own Stage there, and that one is not this failure's to undo.
-        rollback: (a, previous) => (a.stage === stage ? { ...a, stage: previous.stage } : a),
+        rollback: (a, previous) =>
+          a.stage === stage
+            ? { ...a, stage: previous.stage, stageHistory: previous.stageHistory }
+            : a,
       }),
     [client, mutate],
   );

@@ -28,6 +28,7 @@ import {
   type NewApplicationRequest,
   type Note,
   type Profile,
+  type RenderResumePdfRequest,
   type SignInRequest,
   SignInResultSchema,
   SignOutResultSchema,
@@ -41,8 +42,9 @@ import { fixtureExtractedProfile } from './fixtures.js';
 
 /**
  * Everything the dashboard needs from the backend. No `getApplication(id)`: every view reads the
- * one array in `useApplicationStore`, so records can't disagree. `getPostingText` isn't an exception
- * — it answers with the one field the array leaves out, not a second copy of the record. The shared routes' contract is
+ * one array in `useApplicationStore`, so records can't disagree. `getPostingText` and
+ * `getSentResume` aren't exceptions — they answer from fields the array leaves out, not with a second
+ * copy of the record. The shared routes' contract is
  * `BackendRoutes`'s.
  */
 export interface DashboardClient extends Pick<
@@ -52,6 +54,8 @@ export interface DashboardClient extends Pick<
   listApplications(): Promise<ApplicationListItem[]>;
   /** The posting text an Application was analyzed from; `null` if none was kept. */
   getPostingText(id: string): Promise<string | null>;
+  /** The PDF an Application was sent with, rendered again; `null` if it carried none. */
+  getSentResume(id: string): Promise<ArrayBuffer | null>;
   /**
    * Creates a manual Application and returns the full row. Reuse `idempotencyKey` across retries of
    * one save (`NewApplication.tsx` keeps one per extraction) so a resend saves onto the same row.
@@ -103,6 +107,18 @@ export const httpDashboardClient: DashboardClient = {
   getPostingText: async (id) =>
     (await transport.json(`/applications/${encodeURIComponent(id)}`, ApplicationSchema))
       .rawDescription,
+
+  getSentResume: async (id) => {
+    const { resumeProfile, tailoredResume } = await transport.json(
+      `/applications/${encodeURIComponent(id)}`,
+      ApplicationSchema,
+    );
+    if (!resumeProfile) return null;
+    return transport.binary('/render-resume-pdf', {
+      method: 'POST',
+      body: { profile: resumeProfile, tailoredResume } satisfies RenderResumePdfRequest,
+    });
+  },
 
   extractJob: sharedRoutes.extractJob,
 
@@ -254,6 +270,12 @@ export function createFixtureDashboardClient(
       return mustFind(id).rawDescription;
     },
 
+    getSentResume: async (id) => {
+      if (!hasSession) return unauthorized(`/applications/${id}`);
+      // `%PDF`, all a test here looks at.
+      return mustFind(id).resumeProfile && new Uint8Array([37, 80, 68, 70]).buffer;
+    },
+
     extractJob: (_jobDescription) => {
       if (!hasSession) return unauthorized('/extract-job');
       const first = applications[0]?.jobInfo;
@@ -282,10 +304,12 @@ export function createFixtureDashboardClient(
         return Promise.resolve(replace({ ...existing, ...snapshot }));
       }
 
+      const createdAt = new Date().toISOString();
       const application = ApplicationSchema.parse({
         ...parsed,
         id: `application-${Math.random().toString(36).slice(2, 10)}`,
-        createdAt: new Date().toISOString(),
+        createdAt,
+        stageHistory: [{ stage: parsed.stage, at: createdAt }],
       });
       applications = [application, ...applications];
       idsByIdempotencyKey.set(idempotencyKey, application.id);
@@ -314,7 +338,9 @@ export function createFixtureDashboardClient(
 
     updateStage: (id, stage) => {
       if (!hasSession) return unauthorized(`/applications/${id}/stage`);
-      replace({ ...mustFind(id), stage });
+      const application = mustFind(id);
+      const change = { stage, at: new Date().toISOString() };
+      replace({ ...application, stage, stageHistory: [...application.stageHistory, change] });
       return Promise.resolve({ id, stage });
     },
 

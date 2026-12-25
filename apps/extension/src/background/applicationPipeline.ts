@@ -437,9 +437,10 @@ export async function runSaveForLater(
       jobInfo,
       company: jobInfo.company,
       roleTitle: jobInfo.roleTitle,
+      stage: 'saved',
     });
     const { id } = await deps.backend.saveApplication(
-      { ...payload, source: 'autofill', stage: 'saved' },
+      { ...payload, source: 'autofill' },
       run.saveKey,
     );
     await patchPipelineRun(tabId, runId, { applicationId: id, applicationStage: 'saved' });

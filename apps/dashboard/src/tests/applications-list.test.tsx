@@ -21,7 +21,7 @@ describe('applications list', () => {
 
   it('summarises the count and how many are live', async () => {
     renderDashboard();
-    expect(await screen.findByText(/8 applications · 4 in progress/)).toBeInTheDocument();
+    expect(await screen.findByText(/8 applications · 3 in progress/)).toBeInTheDocument();
   });
 
   it('renders the scan-first table columns and manual-log action', async () => {
@@ -76,7 +76,7 @@ describe('applications list', () => {
     await screen.findByRole('link', { name: 'Senior Frontend Engineer' });
 
     const filters = screen.getByRole('group', { name: 'Filter by stage' });
-    expect(filters.querySelectorAll('.filter-pill__icon')).toHaveLength(6);
+    expect(filters.querySelectorAll('.filter-pill__icon')).toHaveLength(8);
   });
 
   it('shows both kinds of rejection under the one Rejected pill', async () => {

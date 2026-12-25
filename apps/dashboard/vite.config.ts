@@ -22,6 +22,7 @@ export default defineConfig({
       '/applications': { target: 'http://127.0.0.1:5391', changeOrigin: true },
       '/profile': { target: 'http://127.0.0.1:5391', changeOrigin: true },
       '/extract-job': { target: 'http://127.0.0.1:5391', changeOrigin: true },
+      '/render-resume-pdf': { target: 'http://127.0.0.1:5391', changeOrigin: true },
     },
   },
 });

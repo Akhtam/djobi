@@ -20,6 +20,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-03-19T08:05:00.000Z',
     source: 'manual',
     stage: 'rejected_ats',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Anthropic',
       team: null,
@@ -81,6 +83,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-03-14T09:12:00.000Z',
     source: 'autofill',
     stage: 'onsite',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Brex',
       team: 'Infrastructure',
@@ -283,6 +287,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-03-11T16:40:00.000Z',
     source: 'autofill',
     stage: 'applied',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Sonar',
       team: null,
@@ -340,6 +346,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-03-08T11:05:00.000Z',
     source: 'autofill',
     stage: 'phone_screen',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Ramp',
       team: 'Spend',
@@ -415,6 +423,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-01-05T09:30:00.000Z',
     source: 'autofill',
     stage: 'offer',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Notion',
       team: 'Editor',
@@ -486,6 +496,8 @@ export const fixtureApplications: Application[] = [
     createdAt: '2026-02-27T08:20:00.000Z',
     source: 'autofill',
     stage: 'rejected',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Vercel',
       team: 'Developer Experience',
@@ -563,7 +575,9 @@ export const fixtureApplications: Application[] = [
     jobUrl: 'https://jobs.ashbyhq.com/linear/33cd91',
     createdAt: '2026-03-16T13:00:00.000Z',
     source: 'autofill',
-    stage: 'applied',
+    stage: 'no_reply',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Linear',
       team: null,
@@ -629,7 +643,9 @@ export const fixtureApplications: Application[] = [
     jobUrl: 'https://stripe.com/jobs/listing/senior-software-engineer-payments/6612001',
     createdAt: '2026-01-19T07:30:00.000Z',
     source: 'autofill',
-    stage: 'onsite',
+    stage: 'saved',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: JobInfoSchema.parse({
       company: 'Stripe',
       team: 'Payments Infrastructure',

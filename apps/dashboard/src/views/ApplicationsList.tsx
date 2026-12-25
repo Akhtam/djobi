@@ -12,6 +12,7 @@ import type {
 import { countByOption, FilterPills } from '../components/FilterPills';
 import { PostingLink } from '../components/PostingLink';
 import { StageSelect } from '../components/StageSelect';
+import { NoReplySuggestion } from '../components/NoReplySuggestion';
 import { stageFilterIcon } from '../components/StageFilterIcon';
 import { formatDate } from '../lib/format';
 import type { DashboardClient } from '../lib/dashboardClient';
@@ -291,6 +292,7 @@ export function ApplicationsList({
                         label={`Stage for ${application.roleTitle} at ${application.company}`}
                         onChange={(next) => onStageChange(application.id, next)}
                       />
+                      <NoReplySuggestion application={application} onStageChange={onStageChange} />
                     </td>
                     <td data-label="Applied" className="application-table__date">
                       <time dateTime={application.createdAt}>

@@ -195,7 +195,7 @@ export function Analytics({
       <div className="analytics-controls">
         <div className="analytics-control-group">
           <span className="analytics-control-label">Stage</span>
-          {/* `list-stage-filters` is `ApplicationsList`'s own class for this exact six-pill row —
+          {/* `list-stage-filters` is `ApplicationsList`'s own class for this exact pill row —
               reused rather than reinvented so the pills wrap onto a grid of equal columns on a
               normal screen and only fall back to a horizontally scrollable strip on a genuinely
               narrow one, instead of scrolling unconditionally at every width. */}

@@ -299,6 +299,7 @@ function DashboardApp({ client }: { client: DashboardClient }) {
                   onDeleteNote={(id, noteId) => void deleteNote(id, noteId)}
                   onDeleteApplication={(id) => void handleDeleteApplication(id)}
                   getPostingText={client.getPostingText}
+                  getSentResume={client.getSentResume}
                   onUnauthorized={handleUnauthorized}
                 />
               ) : (

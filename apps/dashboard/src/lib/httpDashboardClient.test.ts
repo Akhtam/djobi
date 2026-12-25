@@ -2,11 +2,11 @@
  * The real HTTP client against a stubbed `fetch` — paths, methods and bodies checked against what
  * the backend registers, which the fixture client can't catch.
  */
-import { ApplicationListItemSchema, type Application } from '@djobi/shared';
+import { ApplicationListItemSchema, ResumeProfileSchema, type Application } from '@djobi/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@djobi/http-client';
 import { httpDashboardClient } from './dashboardClient';
-import { fixtureApplications } from './fixtures';
+import { fixtureApplications, fixtureProfile } from './fixtures';
 
 const sample: Application = fixtureApplications[0]!;
 
@@ -46,6 +46,35 @@ describe('listApplications', () => {
   it('rejects a row that is not an Application instead of handing it to the views', async () => {
     stubFetch({ jsonBody: [{ id: 'x' }] });
     await expect(httpDashboardClient.listApplications()).rejects.toThrow();
+  });
+});
+
+describe('getSentResume', () => {
+  it('renders the resume from what the application kept of it', async () => {
+    const { tailoredResume } = sample;
+    const resumeProfile = ResumeProfileSchema.parse(fixtureProfile);
+    const pdf = new Uint8Array([37, 80, 68, 70]).buffer;
+    const fetchMock = stubFetch({ jsonBody: { ...sample, resumeProfile } });
+    fetchMock.mockImplementationOnce(fetchMock.getMockImplementation()!);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => pdf,
+    } as never);
+
+    await expect(httpDashboardClient.getSentResume('a/b')).resolves.toBe(pdf);
+    expect(fetchMock.mock.calls[0]![0]).toBe('/applications/a%2Fb');
+    expect(fetchMock.mock.calls[1]![0]).toBe('/render-resume-pdf');
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({
+      profile: resumeProfile,
+      tailoredResume,
+    });
+  });
+
+  it('answers null, rendering nothing, when no resume was sent', async () => {
+    const fetchMock = stubFetch({ jsonBody: { ...sample, resumeProfile: null } });
+    await expect(httpDashboardClient.getSentResume('a')).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

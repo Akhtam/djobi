@@ -162,6 +162,7 @@ describe('the Log tab', () => {
         company: 'Acme',
         roleTitle: 'Senior Engineer',
         jobUrl: JOB_URL,
+        stage: 'applied',
         jobInfo,
         // The authored resume content straight through, without Profile-only selection controls.
         tailoredResume: manualResume,
@@ -287,6 +288,15 @@ describe('the Log tab', () => {
     await screen.findByText(/Logged Senior Engineer at Acme/);
     expect(saved).toHaveLength(1);
     warn.mockRestore();
+  });
+
+  it('saves a job for later without saying it was applied to', async () => {
+    const { saved } = stubBackend();
+    renderTab();
+    await extract();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for later' }));
+    await screen.findByText('Saved Senior Engineer at Acme for later.');
+    expect(saved).toMatchObject([{ stage: 'saved' }]);
   });
 
   it('warns about a job already logged, without blocking it', async () => {
