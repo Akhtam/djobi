@@ -43,6 +43,35 @@ describe('request body validation', () => {
     expect(mockExtractJob).not.toHaveBeenCalled();
   });
 
+  it('keeps the rejection short however many elements are wrong', async () => {
+    const res = await app.request('/profile', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ skills: Array(50_000).fill(0) }),
+    });
+
+    expect(res.status).toBe(400);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toContain('fullName');
+    expect(error).toMatch(/and \d+ more$/);
+    expect(error.length).toBeLessThan(2_000);
+  });
+
+  // The auth routes read their body before anyone has signed in.
+  it.each(['/profile', '/api/auth/sign-in/email', '/profile/extract-resume/'])(
+    'answers 413 to an oversized body on %s',
+    async (path) => {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ email: 'a'.repeat(1024 * 1024) }),
+      });
+
+      expect(res.status).toBe(413);
+      expect(await res.json()).toEqual({ error: expect.stringContaining('exceeds') });
+    },
+  );
+
   it('returns 500 with a generic message when a valid body causes a runtime error, never leaking internal details', async () => {
     mockExtractJob.mockReset().mockRejectedValue(new Error('model unavailable'));
     // `app.onError` logs this deliberately — that a genuine fault *is* logged is the point of the
@@ -79,11 +108,8 @@ describe('request body validation', () => {
 });
 
 /**
- * `queryParams`/`pathParams` on a throwaway app rather than a real route: every schema this backend
- * actually registers them with (`routes/applications.ts`) is deliberately permissive enough that no
- * real request can fail it — the point there is stating a route's shape, not rejecting anything
- * new. These prove the mechanism itself — reject-before-handler, expose after — with a schema
- * strict enough to exercise both paths.
+ * Tested on a throwaway app because the schemas the real routes register are too permissive for any
+ * request to fail them.
  */
 describe('queryParams', () => {
   const app = new Hono();

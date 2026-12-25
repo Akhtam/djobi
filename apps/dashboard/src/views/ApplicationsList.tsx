@@ -3,14 +3,21 @@
  * from the same markup. Filtered client-side over the loaded array (personal-scale data).
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Application, ApplicationStage, NewApplicationRequest } from '@djobi/shared';
+import type {
+  Application,
+  ApplicationListItem,
+  ApplicationStage,
+  NewApplicationRequest,
+} from '@djobi/shared';
 import { countByOption, FilterPills } from '../components/FilterPills';
 import { PostingLink } from '../components/PostingLink';
 import { StageSelect } from '../components/StageSelect';
+import { NoReplySuggestion } from '../components/NoReplySuggestion';
 import { stageFilterIcon } from '../components/StageFilterIcon';
 import { formatDate } from '../lib/format';
 import type { DashboardClient } from '../lib/dashboardClient';
 import {
+  appliedOrSavedAt,
   IN_PROGRESS_STAGES,
   REJECTION_FILTER_LABELS,
   REJECTION_FILTERS,
@@ -21,7 +28,7 @@ import {
 import { applicationPath, PAGE_SIZE, type ListFilters } from '../lib/useHashRoute';
 import { NewApplication } from './NewApplication';
 
-function sourceLabel(application: Application): { label: string; kind: string } {
+function sourceLabel(application: ApplicationListItem): { label: string; kind: string } {
   if (application.source === 'manual') return { label: 'Manual', kind: 'manual' };
   try {
     const hostname = new URL(application.jobUrl).hostname.toLowerCase();
@@ -49,7 +56,7 @@ export function ApplicationsList({
   onCreateApplication,
   onUnauthorized,
 }: {
-  applications: Application[];
+  applications: ApplicationListItem[];
   client: DashboardClient;
   /**
    * Filters, owned by the URL (`useHashRoute`) so they survive this component unmounting when an
@@ -65,7 +72,8 @@ export function ApplicationsList({
    */
   onSortChange: (sort: 'oldest' | undefined) => void;
   onShowMore: (shown: number) => void;
-  onStageChange: (id: string, stage: ApplicationStage) => void;
+  /** Resolves with whether the change landed. */
+  onStageChange: (id: string, stage: ApplicationStage) => Promise<boolean>;
   onCreateApplication: (
     payload: NewApplicationRequest,
     idempotencyKey: string,
@@ -101,8 +109,8 @@ export function ApplicationsList({
         })
         .sort((a, b) =>
           sort === 'oldest'
-            ? a.createdAt.localeCompare(b.createdAt)
-            : b.createdAt.localeCompare(a.createdAt),
+            ? appliedOrSavedAt(a).localeCompare(appliedOrSavedAt(b))
+            : appliedOrSavedAt(b).localeCompare(appliedOrSavedAt(a)),
         ),
     [rejection, searchMatches, sort, stage],
   );
@@ -286,10 +294,12 @@ export function ApplicationsList({
                         label={`Stage for ${application.roleTitle} at ${application.company}`}
                         onChange={(next) => onStageChange(application.id, next)}
                       />
+                      <NoReplySuggestion application={application} onStageChange={onStageChange} />
                     </td>
                     <td data-label="Applied" className="application-table__date">
-                      <time dateTime={application.createdAt}>
-                        {formatDate(application.createdAt)}
+                      {application.stage === 'saved' ? 'Saved ' : null}
+                      <time dateTime={appliedOrSavedAt(application)}>
+                        {formatDate(appliedOrSavedAt(application))}
                       </time>
                     </td>
                   </tr>
@@ -319,6 +329,7 @@ export function ApplicationsList({
         <NewApplication
           client={client}
           onCreate={onCreateApplication}
+          onMarkApplied={(id) => onStageChange(id, 'applied')}
           onSaved={closeLogApplication}
           onClose={closeLogApplication}
           onUnauthorized={onUnauthorized}

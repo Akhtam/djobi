@@ -29,8 +29,8 @@ import { enrichWithApiOracle } from './apiDetectors';
 export { carryEnrichment as mergeRescan } from './apiDetectors';
 
 /**
- * How long {@link snapshotForRun} waits for an oracle. Bounded because `enrichWithApiOracle` has no
- * timeout and a stalled ATS host must not block Analyze; on expiry the baseline fields are used.
+ * How long {@link snapshotForRun} waits for an oracle. Shorter than the
+ * oracle's own request timeout: a slow ATS host must not hold up Analyze; on expiry the baseline fields are used.
  */
 const ENRICHMENT_WAIT_MS = 3_000;
 
@@ -90,8 +90,9 @@ async function storeAndEnrich(
   frameId: number,
   fields: DetectedField[],
   url: string | undefined,
+  pageUrl: string | undefined,
 ): Promise<void> {
-  const revision = await reportDetectedPage(tabId, frameId, { fields });
+  const revision = await reportDetectedPage(tabId, frameId, { fields }, pageUrl, url);
   if (!url) return;
 
   const enriched = await enrichWithApiOracle(url, fields);
@@ -106,15 +107,17 @@ async function storeAndEnrich(
  * rejection.
  *
  * Registered as in-flight *before* the write, so {@link snapshotForRun} can't miss a report
- * mid-write. `url` is the reporting document's URL, not the tab's (see `background/router.ts`).
+ * mid-write. `url` is the reporting document's URL, which names the posting's schema; `pageUrl` is
+ * the tab's, which decides whether the form survives a route change. They differ for an iframe.
  */
 export function recordReport(
   tabId: number,
   frameId: number,
   fields: DetectedField[],
   url: string | undefined,
+  pageUrl: string | undefined = url,
 ): Promise<void> {
-  return track(tabId, storeAndEnrich(tabId, frameId, fields, url));
+  return track(tabId, storeAndEnrich(tabId, frameId, fields, url, pageUrl));
 }
 
 /**

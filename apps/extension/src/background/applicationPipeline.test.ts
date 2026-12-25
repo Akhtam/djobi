@@ -1,11 +1,10 @@
 import { EXTRACTION_VERSION } from '@djobi/shared';
 import type {
-  AnalyzeApplicationResponse,
   DetectedField,
   JobInfo,
   Profile,
-  QuestionForModel,
   QuestionAnswer,
+  QuestionForModel,
   TailoredResume,
 } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,15 +13,19 @@ import { fakeSessionStorage } from '../lib/fakeSessionStorage';
 import type { JobPageData } from '../lib/messages';
 import { reportDetectedPage } from '../lib/tabStore/detectedPage';
 import { type PipelineStatus } from '../lib/run';
-import { getPipelineRun, patchPipelineRun } from '../lib/tabStore/pipelineRun';
+import { applyPanelEdit, getPipelineRun, patchPipelineRun } from '../lib/tabStore/pipelineRun';
 import { HttpError } from '../lib/callBackend';
 import type { FillPageCommand } from '../lib/pageClient';
+import { getJobContext } from '../lib/tabStore/jobContext';
 import { recordReport } from './detectedFields';
 import {
+  cancelRun,
   productionDetection,
   runAnalysis,
   runFill,
   runSaveApplication,
+  runSaveForLater,
+  runTailor,
   type DetectedFieldsPort,
   type PipelineBackend,
   type PipelineDeps,
@@ -37,7 +40,6 @@ import { jobInfo, profile, tailoredResume } from '../lib/testFixtures';
  */
 
 const JOB_URL = 'https://boards.greenhouse.io/acme/jobs/1';
-const EARLIER = '2026-07-02T10:00:00.000Z';
 const LATER = '2026-08-03T10:00:00.000Z';
 
 const questionField: DetectedField = {
@@ -81,6 +83,8 @@ const answers: QuestionAnswer[] = [
 ];
 
 const pdfBytes = new Uint8Array([37, 80, 68, 70]);
+/** An embedded form djobi may fill. */
+const ATS_FRAME_URL = 'https://job-boards.greenhouse.io/embed/job_app?for=acme';
 
 /**
  * The shared in-memory `chrome.storage.session`, plus the `chrome.tabs` the real adapter uses.
@@ -90,10 +94,7 @@ const pdfBytes = new Uint8Array([37, 80, 68, 70]);
  * invokes the callback with no argument and sets `runtime.lastError`).
  */
 function stubChrome(scanReply?: JobPageData) {
-  // The callback is the *last* argument, not the third: `chrome.tabs.sendMessage` takes an optional
-  // options bag before it, and `lib/pageClient.ts` supplies `{ frameId }` whenever the frame
-  // holding the form is known. A stub hard-coded to the three-argument shape never invokes the
-  // callback in that case, so every command hangs unanswered.
+  // The callback is the last argument: an options bag naming the frame may come before it.
   const tabsSendMessage = vi.fn(
     (
       _tabId: number,
@@ -116,6 +117,10 @@ function stubChrome(scanReply?: JobPageData) {
   vi.stubGlobal('chrome', {
     storage: fakeSessionStorage(),
     tabs: { sendMessage: tabsSendMessage },
+    webNavigation: {
+      getAllFrames: (_details: unknown, callback: (frames: unknown[]) => void) =>
+        callback([{ frameId: 0, url: JOB_URL }]),
+    },
     runtime: { lastError: undefined },
   });
 
@@ -140,7 +145,7 @@ function cancellable<T>(value: T) {
 }
 
 /**
- * Fakes for each collaborator, with flat overrides (`makeDeps({ scan: … })`). `analyzeApplication`,
+ * Fakes for each collaborator, with flat overrides (`makeDeps({ scan: … })`). The model calls,
  * `renderResumePdf` and `findApplicationDuplicates` are {@link cancellable}; the save writes aren't
  * (Save is not cancellable). Assert on what was sent — see {@link questionsSent}.
  */
@@ -148,18 +153,14 @@ function makeDeps(
   overrides: Partial<PipelineBackend> & Partial<PipelinePage> & Partial<DetectedFieldsPort> = {},
 ): PipelineDeps & { backend: PipelineBackend; page: PipelinePage; detection: DetectedFieldsPort } {
   const backend: PipelineBackend = {
-    analyzeApplication: vi.fn(
-      (_jobDescription: string, _profile: Profile, questions: QuestionForModel[], signal) =>
-        // No questions sent, none drafted — the answer `/analyze` gives when nothing needed a
-        // model.
-        cancellable({ jobInfo, tailoredResume, answers: questions.length > 0 ? answers : [] })(
-          signal,
-        ),
-    ),
+    extractJob: vi.fn(cancellable(jobInfo)),
+    tailorResume: vi.fn(cancellable(tailoredResume)),
+    answerQuestions: vi.fn(cancellable(answers)),
     renderResumePdf: vi.fn(cancellable(pdfBytes.buffer)),
     getProfile: vi.fn().mockResolvedValue(null),
     saveApplication: vi.fn().mockResolvedValue({ id: 'application-1' }),
     updateApplication: vi.fn().mockResolvedValue({ id: 'application-1' }),
+    setApplicationStage: vi.fn().mockResolvedValue({ id: 'application-1', stage: 'applied' }),
     // No past application for this URL by default, so the duplicate guard lets every other test
     // through untouched.
     findApplicationDuplicates: vi.fn(cancellable({ count: 0, latest: null })),
@@ -192,16 +193,22 @@ function makeDeps(
   return { backend, page, detection };
 }
 
-/**
- * The questions the first Analysis Step sent to be drafted — `[]` when the model was asked none.
- */
-function questionsSent(deps: { backend: PipelineBackend }) {
-  return vi.mocked(deps.backend.analyzeApplication).mock.calls[0]![2];
+/** The questions sent to be drafted — `[]` when the model was asked none. */
+function questionsSent(deps: { backend: PipelineBackend }): QuestionForModel[] {
+  return vi.mocked(deps.backend.answerQuestions).mock.calls[0]?.[2] ?? [];
 }
 
-/** An `/analyze` response, for a test that overrides `analyzeApplication`. */
-function analysis(overrides: Partial<AnalyzeApplicationResponse> = {}): AnalyzeApplicationResponse {
-  return { jobInfo, tailoredResume, answers: [], ...overrides };
+/** Analysis and tailoring one after the other, as a candidate who accepts the fit does. */
+async function prepareRun(
+  tabId: number,
+  tabUrl: string | null,
+  candidate: Profile,
+  jobDescription: string,
+  deps: PipelineDeps = makeDeps(),
+  force = false,
+): Promise<void> {
+  await runAnalysis(tabId, tabUrl, jobDescription, deps, force);
+  await runTailor(tabId, candidate, deps);
 }
 
 /**
@@ -213,10 +220,10 @@ async function seedReviewRun(
   tabUrl: string | null = 'https://boards.greenhouse.io/acme/jobs/1',
 ) {
   await reportDetectedPage(tabId, 0, { fields });
-  await runAnalysis(tabId, tabUrl, profile, 'Senior Engineer at Acme...', makeDeps());
+  await prepareRun(tabId, tabUrl, profile, 'Senior Engineer at Acme...', makeDeps());
 }
 
-describe('runAnalysis', () => {
+describe('preparing a run', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
   });
@@ -230,20 +237,20 @@ describe('runAnalysis', () => {
     const staleDeps = makeDeps({
       findApplicationDuplicates: vi.fn(() => duplicates),
     });
-    const staleAnalysis = runAnalysis(7, JOB_URL, profile, 'Old posting', staleDeps);
+    const staleAnalysis = prepareRun(7, JOB_URL, profile, 'Old posting', staleDeps);
     await vi.waitFor(() =>
       expect(staleDeps.backend.findApplicationDuplicates).toHaveBeenCalledTimes(1),
     );
 
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     resolveDuplicates({ count: 0, latest: null });
     await staleAnalysis;
 
-    expect(staleDeps.backend.analyzeApplication).not.toHaveBeenCalled();
+    expect(staleDeps.backend.extractJob).not.toHaveBeenCalled();
     expect(await getPipelineRun(7)).toMatchObject({ jobDescription: 'New posting' });
   });
 
-  it('starts the duplicate lookup while the enriched field snapshot is still pending', async () => {
+  it('tells the candidate about the job without waiting for the form, which tailoring does wait for', async () => {
     stubChrome();
     let releaseOracle!: () => void;
     const oracleGate = new Promise<void>((resolve) => {
@@ -260,15 +267,16 @@ describe('runAnalysis', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     const deps = makeDeps();
 
-    const analysis = runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps);
-    await vi.waitFor(() => expect(deps.backend.findApplicationDuplicates).toHaveBeenCalled());
-    expect(deps.backend.analyzeApplication).not.toHaveBeenCalled();
+    await runAnalysis(7, JOB_URL, 'Senior Engineer at Acme...', deps);
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'analyzed' });
+    const tailoring = runTailor(7, profile, deps);
+    await vi.waitFor(async () => expect((await getPipelineRun(7))!.status).toBe('tailoring'));
+    expect(deps.backend.tailorResume).not.toHaveBeenCalled();
 
     releaseOracle();
     await report;
-    await analysis;
-
-    expect(deps.backend.analyzeApplication).toHaveBeenCalled();
+    await tailoring;
+    expect(deps.backend.tailorResume).toHaveBeenCalled();
   });
 
   it('answers a screening question from the profile without asking the model at all', async () => {
@@ -292,7 +300,7 @@ describe('runAnalysis', () => {
       fields: [sponsorship],
     });
 
-    await runAnalysis(7, null, prepared, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, prepared, 'Senior Engineer at Acme...', deps);
 
     // The model is asked nothing — the profile already settles this one, so no question is sent.
     expect(questionsSent(deps)).toEqual([]);
@@ -330,11 +338,11 @@ describe('runAnalysis', () => {
       fields: [sponsorship],
     });
 
-    await runAnalysis(7, null, prepared, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, prepared, 'Senior Engineer at Acme...', deps);
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalledWith(
-      'Senior Engineer at Acme...',
+    expect(deps.backend.answerQuestions).toHaveBeenCalledWith(
       prepared,
+      jobInfo,
       [
         {
           fieldId: 'f-sponsor',
@@ -363,11 +371,11 @@ describe('runAnalysis', () => {
     };
     await reportDetectedPage(7, 0, { fields: [questionField, optional] });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalledWith(
-      'Senior Engineer at Acme...',
+    expect(deps.backend.answerQuestions).toHaveBeenCalledWith(
       profile,
+      jobInfo,
       [{ fieldId: 'f-why', question: 'Why do you want to work here?' }],
       expect.any(AbortSignal),
     );
@@ -391,7 +399,7 @@ describe('runAnalysis', () => {
     };
     await reportDetectedPage(7, 0, { fields: [optional] });
 
-    await runAnalysis(7, null, prepared, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, prepared, 'Senior Engineer at Acme...', deps);
 
     // With nothing left to draft, the Analysis Step asks the model no question at all.
     expect(questionsSent(deps)).toEqual([]);
@@ -428,11 +436,11 @@ describe('runAnalysis', () => {
     const prepared = { ...profile, screeningAnswers: { sponsorship_required: 'No' } };
     await reportDetectedPage(7, 0, { fields: [sponsorship] });
 
-    await runAnalysis(7, null, prepared, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, prepared, 'Senior Engineer at Acme...', deps);
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalledWith(
-      'Senior Engineer at Acme...',
+    expect(deps.backend.answerQuestions).toHaveBeenCalledWith(
       prepared,
+      jobInfo,
       [
         {
           fieldId: 'f-sponsor',
@@ -463,7 +471,7 @@ describe('runAnalysis', () => {
       fields: [questionField, sponsorship],
     });
 
-    await runAnalysis(7, null, prepared, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, prepared, 'Senior Engineer at Acme...', deps);
 
     const run = await getPipelineRun(7);
     expect(run?.answers.map((answer) => answer.fieldId)).toEqual(['f-why', 'f-sponsor']);
@@ -476,7 +484,7 @@ describe('runAnalysis', () => {
       fields: [questionField],
     });
 
-    await runAnalysis(
+    await prepareRun(
       7,
       'https://boards.greenhouse.io/acme/jobs/1',
       profile,
@@ -484,9 +492,9 @@ describe('runAnalysis', () => {
       deps,
     );
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalledWith(
-      'Senior Engineer at Acme...',
+    expect(deps.backend.answerQuestions).toHaveBeenCalledWith(
       profile,
+      jobInfo,
       [{ fieldId: 'f-why', question: 'Why do you want to work here?' }],
       expect.any(AbortSignal),
     );
@@ -507,6 +515,11 @@ describe('runAnalysis', () => {
       applicationId: null,
       failure: null,
       duplicateOf: null,
+      previous: null,
+      saveKey: expect.any(String),
+      inheritedJob: null,
+      applicationStage: null,
+      sentResume: null,
     });
   });
 
@@ -514,32 +527,30 @@ describe('runAnalysis', () => {
     stubChrome();
     const bullet = 'Migrated the fleet to Kubernetes';
     const deps = makeDeps();
-    deps.backend.analyzeApplication = vi.fn().mockResolvedValue(
-      analysis({
-        jobInfo: {
-          ...jobInfo,
-          keywords: [
-            { term: 'Kubernetes', category: null, postingSpelling: null },
-            { term: 'Terraform', category: null, postingSpelling: null },
-          ],
-        },
-        tailoredResume: {
-          skills: [],
-          workExperience: [
-            {
-              company: 'Acme',
-              title: 'Engineer',
-              startDate: '2020',
-              endDate: null,
-              bullets: [bullet],
-            },
-          ],
-        },
+    Object.assign(deps.backend, {
+      extractJob: vi.fn().mockResolvedValue({
+        ...jobInfo,
+        keywords: [
+          { term: 'Kubernetes', category: null, postingSpelling: null },
+          { term: 'Terraform', category: null, postingSpelling: null },
+        ],
       }),
-    );
+      tailorResume: vi.fn().mockResolvedValue({
+        skills: [],
+        workExperience: [
+          {
+            company: 'Acme',
+            title: 'Engineer',
+            startDate: '2020',
+            endDate: null,
+            bullets: [bullet],
+          },
+        ],
+      }),
+    });
     await reportDetectedPage(7, 0, { fields: [questionField] });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
     expect((await getPipelineRun(7))?.coverage).toEqual([
       { keyword: 'Kubernetes', verdict: 'experience', evidence: bullet },
@@ -551,10 +562,10 @@ describe('runAnalysis', () => {
     stubChrome();
     const deps = makeDeps();
     const comboboxField: DetectedField = {
-      id: 'f-auth',
-      label: 'Are you authorized to work in the US?',
+      id: 'f-used',
+      label: 'Have you used our product before?',
       inputType: 'combobox',
-      selector: '#auth-field',
+      selector: '#used-field',
       category: 'question',
       required: true,
       elementRole: 'combobox',
@@ -567,15 +578,15 @@ describe('runAnalysis', () => {
       fields: [comboboxField],
     });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalledWith(
-      'Senior Engineer at Acme...',
+    expect(deps.backend.answerQuestions).toHaveBeenCalledWith(
       profile,
+      jobInfo,
       [
         {
-          fieldId: 'f-auth',
-          question: 'Are you authorized to work in the US?',
+          fieldId: 'f-used',
+          question: 'Have you used our product before?',
           options: ['Yes', 'No'],
         },
       ],
@@ -587,25 +598,25 @@ describe('runAnalysis', () => {
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [] });
     const deps = makeDeps({
-      analyzeApplication: vi.fn(async () => {
+      extractJob: vi.fn(async () => {
         expect(await getPipelineRun(7)).toMatchObject({ status: 'analyzing' });
-        return analysis();
+        return jobInfo;
       }),
     });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
-    expect(deps.backend.analyzeApplication).toHaveBeenCalled();
+    expect(deps.backend.extractJob).toHaveBeenCalled();
   });
 
   it('checkpoints "analyze-error" when a call fails, instead of throwing to a caller that may no longer be listening', async () => {
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [] });
     const deps = makeDeps({
-      analyzeApplication: vi.fn().mockRejectedValue(new Error('backend unreachable')),
+      extractJob: vi.fn().mockRejectedValue(new Error('backend unreachable')),
     });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
     expect(await getPipelineRun(7)).toMatchObject({ status: 'analyze-error' });
   });
@@ -614,20 +625,20 @@ describe('runAnalysis', () => {
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [questionField] });
     const deps = makeDeps({
-      analyzeApplication: vi
+      extractJob: vi
         .fn()
         .mockRejectedValue(
           new HttpError(
             'http',
-            '/analyze',
-            'POST /analyze failed (500): report_answers did not produce a tool call.',
+            '/extract-job',
+            'POST /extract-job failed (500): report_answers did not produce a tool call.',
             500,
             { backendCode: 'invalid-model-output' },
           ),
         ),
     });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
     expect(await getPipelineRun(7)).toMatchObject({
       status: 'analyze-error',
@@ -648,7 +659,7 @@ describe('runAnalysis', () => {
       return originalGet(keys);
     }) as typeof chrome.storage.session.get;
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
 
     expect(await getPipelineRun(7)).toMatchObject({
       status: 'analyze-error',
@@ -662,17 +673,17 @@ describe('runAnalysis', () => {
     let reads = 0;
     chrome.storage.session.get = vi.fn((keys) => {
       reads += 1;
-      if (reads === 4) return Promise.reject(new Error('checkpoint storage failed'));
+      if (reads === 2) return Promise.reject(new Error('checkpoint storage failed'));
       return originalGet(keys);
     }) as typeof chrome.storage.session.get;
     const analysisFailure = new Error('backend unavailable');
 
-    const rejected = runAnalysis(
+    const rejected = prepareRun(
       7,
       null,
       profile,
       'Senior Engineer at Acme...',
-      makeDeps({ analyzeApplication: vi.fn().mockRejectedValue(analysisFailure) }),
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(analysisFailure) }),
     );
 
     await expect(rejected).rejects.toMatchObject({
@@ -684,16 +695,16 @@ describe('runAnalysis', () => {
   it('clears a previous failure when a fresh analysis starts, so a stale reason never outlives the run that produced it', async () => {
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [] });
-    await runAnalysis(
+    await prepareRun(
       7,
       null,
       profile,
       'Senior Engineer at Acme...',
-      makeDeps({ analyzeApplication: vi.fn().mockRejectedValue(new Error('backend unreachable')) }),
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(new Error('backend unreachable')) }),
     );
     expect(await getPipelineRun(7)).toMatchObject({ failure: { step: 'analysis' } });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
 
     expect(await getPipelineRun(7)).toMatchObject({ status: 'review', failure: null });
   });
@@ -701,7 +712,7 @@ describe('runAnalysis', () => {
   it('analyzes pasted text with no fields when no job page was ever detected for the tab', async () => {
     stubChrome();
 
-    await runAnalysis(9, null, profile, 'Pasted job description text.', makeDeps());
+    await prepareRun(9, null, profile, 'Pasted job description text.', makeDeps());
 
     expect(await getPipelineRun(9)).toMatchObject({
       jobPageData: { fields: [] },
@@ -723,13 +734,13 @@ describe('runAnalysis', () => {
       }),
     });
 
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps);
 
     expect(deps.backend.findApplicationDuplicates).toHaveBeenCalledWith(
       JOB_URL,
       expect.any(AbortSignal),
     );
-    expect(deps.backend.analyzeApplication).not.toHaveBeenCalled();
+    expect(deps.backend.extractJob).not.toHaveBeenCalled();
     expect(await getPipelineRun(7)).toMatchObject({
       status: 'duplicate',
       // The most recent save, and how many there have been — one date alone would hide that the
@@ -753,7 +764,7 @@ describe('runAnalysis', () => {
       }),
     });
 
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps, true);
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps, true);
 
     // Not even asked: forcing means the answer cannot change anything.
     expect(deps.backend.findApplicationDuplicates).not.toHaveBeenCalled();
@@ -769,7 +780,7 @@ describe('runAnalysis', () => {
       findApplicationDuplicates: vi.fn().mockRejectedValue(new Error('backend unreachable')),
     });
 
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', deps);
 
     expect(await getPipelineRun(7)).toMatchObject({ status: 'review', duplicateOf: null });
     expect(warn).toHaveBeenCalledWith(
@@ -799,13 +810,13 @@ describe('runAnalysis', () => {
       ),
     });
 
-    const stale = runAnalysis(7, JOB_URL, profile, 'Old posting', staleDeps);
+    const stale = prepareRun(7, JOB_URL, profile, 'Old posting', staleDeps);
     await vi.waitFor(() => expect(staleDeps.backend.findApplicationDuplicates).toHaveBeenCalled());
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     releaseLookup();
     await stale;
 
-    expect(staleDeps.backend.analyzeApplication).not.toHaveBeenCalled();
+    expect(staleDeps.backend.extractJob).not.toHaveBeenCalled();
     // The newer run owns the tab, and the superseded one reported nothing over it.
     expect(await getPipelineRun(7)).toMatchObject({
       status: 'review',
@@ -818,7 +829,7 @@ describe('runAnalysis', () => {
     stubChrome();
     const deps = makeDeps();
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', deps);
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', deps);
 
     expect(deps.backend.findApplicationDuplicates).not.toHaveBeenCalled();
     expect(await getPipelineRun(7)).toMatchObject({ status: 'review' });
@@ -828,33 +839,33 @@ describe('runAnalysis', () => {
     stubChrome();
     const deps = makeDeps();
 
-    await runAnalysis(11, null, profile, '   ', deps);
+    await prepareRun(11, null, profile, '   ', deps);
 
-    expect(deps.backend.analyzeApplication).not.toHaveBeenCalled();
+    expect(deps.backend.extractJob).not.toHaveBeenCalled();
     expect(await getPipelineRun(11)).toBeNull();
   });
 
   it('keeps the newer run when two analyses resolve in reverse order', async () => {
     stubChrome();
-    let resolveFirst!: (value: AnalyzeApplicationResponse) => void;
-    const firstAnalysis = new Promise<AnalyzeApplicationResponse>((resolve) => {
+    let resolveFirst!: (value: JobInfo) => void;
+    const firstAnalysis = new Promise<JobInfo>((resolve) => {
       resolveFirst = resolve;
     });
-    const firstDeps = makeDeps({ analyzeApplication: vi.fn(() => firstAnalysis) });
+    const firstDeps = makeDeps({ extractJob: vi.fn(() => firstAnalysis) });
     const newerJobInfo = { ...jobInfo, company: 'Globex' };
     const secondDeps = makeDeps({
-      analyzeApplication: vi.fn().mockResolvedValue(analysis({ jobInfo: newerJobInfo })),
+      extractJob: vi.fn().mockResolvedValue(newerJobInfo),
     });
 
-    const first = runAnalysis(7, JOB_URL, profile, 'First posting', firstDeps);
-    await vi.waitFor(() => expect(firstDeps.backend.analyzeApplication).toHaveBeenCalled());
+    const first = prepareRun(7, JOB_URL, profile, 'First posting', firstDeps);
+    await vi.waitFor(() => expect(firstDeps.backend.extractJob).toHaveBeenCalled());
     const firstRunId = (await getPipelineRun(7))!.runId;
 
-    await runAnalysis(7, JOB_URL, profile, 'Second posting', secondDeps);
+    await prepareRun(7, JOB_URL, profile, 'Second posting', secondDeps);
     const secondRun = await getPipelineRun(7);
     expect(secondRun?.runId).not.toBe(firstRunId);
 
-    resolveFirst(analysis());
+    resolveFirst(jobInfo);
     await first;
 
     expect(await getPipelineRun(7)).toMatchObject({
@@ -879,8 +890,8 @@ describe('runFill', () => {
     await runFill(7, profile, deps);
 
     expect(deps.backend.renderResumePdf).not.toHaveBeenCalled();
-    // The trailing `0` is the frame the form was reported from. Broadcasting instead — which this
-    // used to do — lets any other frame in the tab answer first with an empty result.
+    // The trailing `0` is the frame the form was reported from. A broadcast would let any other
+    // frame in the tab answer first with an empty result.
     expect(deps.page.fill).toHaveBeenCalledWith(
       7,
       {
@@ -897,8 +908,8 @@ describe('runFill', () => {
 
   it('fills the form the page holds now, not the one detected when the Analysis Step started', async () => {
     stubChrome();
-    // The run was analyzed from a pasted job description before the form had rendered — the exact
-    // case that used to report "nothing was filled" no matter how complete the form later became.
+    // The run was analyzed from a pasted job description before the form had rendered, so the
+    // fields must come from the Fill Step's own scan.
     await seedReviewRun(7, []);
     const deps = makeDeps({
       scan: vi.fn().mockResolvedValue({ fields: [emailField] }),
@@ -986,8 +997,8 @@ describe('runFill', () => {
     // `getDetectedFrame` picks by field count, and the Fill Step has to address *that* frame — a
     // broadcast is answered by whichever frame is quickest, which is never the one doing the work.
     await reportDetectedPage(7, 0, { fields: [resumeField] });
-    await reportDetectedPage(7, 4, { fields: [emailField, questionField] });
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
+    await reportDetectedPage(7, 4, { fields: [emailField, questionField] }, JOB_URL, ATS_FRAME_URL);
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
     const deps = makeDeps();
 
     await runFill(7, profile, deps);
@@ -996,12 +1007,12 @@ describe('runFill', () => {
     expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), 4);
   });
 
-  it('falls back to a broadcast scan and fill when navigation destroyed the stored frame', async () => {
+  it('fills the frame a wider scan finds when navigation destroyed the stored one', async () => {
     stubChrome();
-    await reportDetectedPage(7, 4, { fields: [emailField, questionField] });
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
+    await reportDetectedPage(7, 4, { fields: [emailField, questionField] }, JOB_URL, ATS_FRAME_URL);
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
     const scan = vi.fn((_tabId: number, frameId?: number) =>
-      Promise.resolve(frameId === 4 ? null : { fields: [emailField] }),
+      Promise.resolve(frameId === 4 ? null : { fields: [emailField], frameId: 9 }),
     );
     const deps = makeDeps({ scan });
 
@@ -1013,20 +1024,22 @@ describe('runFill', () => {
     expect(deps.page.fill).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ fields: [emailField] }),
-      undefined,
+      9,
     );
   });
 
-  it('broadcasts when no frame ever reported, since there is no frame to address', async () => {
+  it('fills the frame the scan found when none ever reported', async () => {
     stubChrome();
     // The pasted-job-description path: analyzed before any form rendered, so nothing was reported.
-    await runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
-    const deps = makeDeps({ scan: vi.fn().mockResolvedValue({ fields: [emailField] }) });
+    await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
+    const deps = makeDeps({
+      scan: vi.fn().mockResolvedValue({ fields: [emailField], frameId: 3 }),
+    });
 
     await runFill(7, profile, deps);
 
-    expect(deps.page.scan).toHaveBeenCalledWith(7, undefined);
-    expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), undefined);
+    expect(deps.page.scan).toHaveBeenCalledWith(7);
+    expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), 3);
   });
 
   it('checkpoints the re-scanned fields onto the run, so the panel reports what was actually filled', async () => {
@@ -1119,12 +1132,11 @@ describe('runFill', () => {
   });
 
   it('reports zero filled fields when detection found nothing, so an empty run cannot pass for a success', async () => {
-    // `unresolvedRequiredFields` is derived by filtering `fields`, so it is empty here too — the
-    // panel used to read that as "everything resolved" and show a green check for a run that
-    // touched nothing at all.
+    // `unresolvedRequiredFields` is derived by filtering `fields`, so it is empty here too. Empty
+    // must not read as "everything resolved" for a run that touched nothing.
     stubChrome();
     await reportDetectedPage(7, 0, { fields: [] });
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
+    await prepareRun(7, null, profile, 'Senior Engineer at Acme...', makeDeps());
 
     const deps = makeDeps();
     await runFill(7, profile, deps);
@@ -1139,8 +1151,8 @@ describe('runFill', () => {
 
   it('renders the tailored resume once any resume_upload field is detected, leaving which input receives it to the content script', async () => {
     // An ATS can render several `resume_upload` inputs (Ashby pairs an unlabeled decoy with the
-    // real, required one). This step only decides *whether* a resume is needed; `content/index.ts`
-    // decides where it lands, and has its own regression test for that.
+    // required one). This step only decides whether a resume is needed; `content/fillForm.ts`
+    // decides where it lands.
     const decoyField: DetectedField = {
       id: 'f-decoy',
       label: '',
@@ -1214,6 +1226,9 @@ describe('runFill', () => {
         // failed would. The case below stubs a real Profile.
         requirementEvidence: null,
         bulletProvenance: null,
+        // No resume field on this form, so nothing was printed.
+        resumeProfile: null,
+        stage: 'applied',
       },
       // The run's own id, standing in as the create's idempotency key — see
       // `runSaveApplication`'s doc comment for why.
@@ -1243,7 +1258,11 @@ describe('runFill', () => {
     await runFill(7, profile, deps);
     await runSaveApplication(7, deps);
 
-    expect(announce).toHaveBeenCalledWith(7, { company: 'Acme', roleTitle: 'Senior Engineer' });
+    expect(announce).toHaveBeenCalledWith(
+      7,
+      { company: 'Acme', roleTitle: 'Senior Engineer' },
+      'applied',
+    );
   });
 
   it('announces nothing when the write failed, since there is no record to report', async () => {
@@ -1327,6 +1346,34 @@ describe('runFill', () => {
     });
   });
 
+  it('sends what the candidate edited since, under the same key, when a save is retried', async () => {
+    // The first response was lost, so the row may already exist. The key makes the retry land on it;
+    // the payload has to be the edited one, or the panel says "saved" over answers that weren't.
+    stubChrome();
+    await seedReviewRun(7, [emailField]);
+    const answer = { fieldId: 'f-why', question: 'Why?', answer: 'Before', sourceStoryIds: [] };
+    const saveApplication = vi
+      .fn()
+      .mockRejectedValueOnce(new HttpError('timeout', '/applications', 'timed out'))
+      .mockResolvedValueOnce({ id: 'application-1' });
+    const deps = makeDeps({ saveApplication });
+
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    const { runId } = (await getPipelineRun(7))!;
+    const edit = { answers: [{ ...answer, answer: 'After' }], jobDescription: 'unchanged' };
+    expect(await applyPanelEdit(7, runId, edit)).toMatchObject({ applied: true });
+    await runSaveApplication(7, deps);
+
+    const [first, retry] = saveApplication.mock.calls;
+    expect(retry![0]).toMatchObject({ answers: [{ answer: 'After' }] });
+    expect(retry![1]).toBe(first![1]);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'saved',
+      applicationId: 'application-1',
+    });
+  });
+
   it('drops a stale Fill completion after a newer analysis claims the tab', async () => {
     stubChrome();
     await seedReviewRun(7, [emailField]);
@@ -1345,7 +1392,7 @@ describe('runFill', () => {
     const filling = runFill(7, profile, makeDeps({ fill: vi.fn(() => fillResult) }));
     await vi.waitFor(async () => expect((await getPipelineRun(7))?.status).toBe('filling'));
 
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps());
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps());
     const newerRun = await getPipelineRun(7);
     resolveFill({ ok: true, filledFieldIds: [emailField.id], resumeAttached: false });
     await filling;
@@ -1364,7 +1411,7 @@ describe('runFill', () => {
     const staleDeps = makeDeps();
 
     const staleFill = runFill(7, profile, staleDeps);
-    const newerAnalysis = runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    const newerAnalysis = prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     await Promise.all([staleFill, newerAnalysis]);
 
     expect(await getPipelineRun(7)).toMatchObject({
@@ -1382,7 +1429,7 @@ describe('runFill', () => {
     await seedReviewRun(7, [emailField]);
 
     const staleFill = runFill(7, profile, makeDeps());
-    const newerAnalysis = runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    const newerAnalysis = prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     await Promise.all([staleFill, newerAnalysis]);
 
     expect(await getPipelineRun(7)).toMatchObject({
@@ -1393,14 +1440,13 @@ describe('runFill', () => {
   });
 
   /**
-   * The same rule from the other side: a Fill that never wins the run must abort nobody. It used to
-   * claim the cancellable slot first and check the run afterwards, so a Fill commanded during an
-   * Analysis killed that Analysis and then declined to do anything itself.
+   * The same rule from the other side: a Fill that never wins the run must abort nobody. Claiming
+   * the cancellable slot before checking the run would kill a running Analysis for nothing.
    */
   it('does not cancel an Analysis in flight when a Fill it cannot claim arrives', async () => {
     stubChrome();
     const analysisDeps = makeDeps();
-    const analysis = runAnalysis(7, JOB_URL, profile, 'Senior Engineer at Acme...', analysisDeps);
+    const analysis = prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', analysisDeps);
 
     const fillDeps = makeDeps();
     await runFill(7, profile, fillDeps);
@@ -1457,7 +1503,7 @@ describe('runFill', () => {
     const staleFill = runFill(7, profile, staleDeps);
     await vi.waitFor(() => expect(staleDeps.page.scan).toHaveBeenCalled());
 
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     resolveScan({ fields: [resumeField] });
     await staleFill;
 
@@ -1468,9 +1514,9 @@ describe('runFill', () => {
   });
 
   it('aborts a resume render a newer analysis has superseded, rather than paying for it in full', async () => {
-    // The run-identity re-checks stop a superseded run from *acting* on the page; they cannot stop
-    // the generation it already started. `/render-resume-pdf` is the one place a Fill Step spends
-    // model time, and it used to run to completion for a run whose result nothing would use.
+    // The run-identity checks stop a superseded run from acting on the page, not the generation it
+    // already started. `/render-resume-pdf` is the slow request in a Fill Step, so it has to be
+    // aborted.
     stubChrome();
     await seedReviewRun(7, [resumeField]);
     let renderSignal: AbortSignal | undefined;
@@ -1485,7 +1531,7 @@ describe('runFill', () => {
     await vi.waitFor(() => expect(staleDeps.backend.renderResumePdf).toHaveBeenCalled());
     expect(renderSignal?.aborted).toBe(false);
 
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
 
     expect(renderSignal?.aborted).toBe(true);
     // And the superseded fill neither touches the page nor checkpoints its cancellation as a
@@ -1513,7 +1559,7 @@ describe('runFill', () => {
     );
     await vi.waitFor(async () => expect((await getPipelineRun(7))?.status).toBe('saving'));
 
-    await runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps());
+    await prepareRun(7, JOB_URL, profile, 'New posting', makeDeps());
     const newerRun = await getPipelineRun(7);
     resolveSave({ id: 'stale-application' });
     await saving;
@@ -1533,7 +1579,7 @@ describe('runFill', () => {
     const staleDeps = makeDeps();
 
     const staleSave = runSaveApplication(7, staleDeps);
-    const newerAnalysis = runAnalysis(7, JOB_URL, profile, 'New posting', makeDeps(), true);
+    const newerAnalysis = prepareRun(7, JOB_URL, profile, 'New posting', makeDeps(), true);
     await Promise.all([staleSave, newerAnalysis]);
 
     expect(await getPipelineRun(7)).toMatchObject({
@@ -1571,9 +1617,8 @@ describe('runFill source-status guard', () => {
     await patchPipelineRun(7, run!.runId, { status });
   }
 
-  // `filling` and `saving` are the two statuses the panel's Fill button is disabled for. A second
-  // command arriving in one of them is either a duplicate of the step already running or an
-  // out-of-sequence one; both used to pass, because the only check was that analyzed data existed.
+  // The panel disables Fill in `filling` and `saving`, so a command arriving in one of them is a
+  // duplicate or out of sequence. Having analyzed data is not enough to accept it.
   it.each(['filling', 'saving'] as const)('ignores a fill commanded while %s', async (status) => {
     stubChrome();
     await seedRunAt(status);
@@ -1624,44 +1669,25 @@ describe('the backend adapter', () => {
     vi.unstubAllGlobals();
   });
 
-  it('drives the Analysis Step off the local backend', async () => {
+  it('prepares a run off the local backend, one route per piece of model work', async () => {
     stubChrome();
+    const replies: Record<string, unknown> = {
+      '/extract-job': jobInfo,
+      '/tailor-resume': tailoredResume,
+      '/answer-questions': { answers },
+      '/profile': null,
+    };
     vi.stubGlobal(
       'fetch',
-      vi.fn((url: string) => {
-        if (url.endsWith('/analyze')) {
-          return Promise.resolve(Response.json({ jobInfo, tailoredResume, answers }));
-        }
-        throw new Error(`unexpected fetch: ${url}`);
-      }),
+      vi.fn((url: string) =>
+        Promise.resolve(Response.json(replies[url.replace(EXTENSION_BACKEND_ORIGIN, '')])),
+      ),
     );
-    await reportDetectedPage(7, 0, {
-      fields: [questionField],
-    });
+    await reportDetectedPage(7, 0, { fields: [questionField] });
 
-    await runAnalysis(7, null, profile, 'Senior Engineer at Acme...');
+    await runAnalysis(7, null, 'Senior Engineer at Acme...');
+    await runTailor(7, profile);
 
-    // One round trip, not three: `extractJob`/`tailorResume`/`answerQuestions` sequence
-    // server-side now — see `llm/analyzeApplication.ts`. The Profile is narrowed to
-    // `AnalyzeApplicationProfileSchema`'s picks, the same disclosure guarantee
-    // `backendClient.test.ts` asserts for the three-call routes this replaces.
-    expect(fetch).toHaveBeenCalledWith(
-      `${EXTENSION_BACKEND_ORIGIN}/analyze`,
-      expect.objectContaining({
-        body: JSON.stringify({
-          jobDescription: 'Senior Engineer at Acme...',
-          profile: {
-            workExperience: profile.workExperience,
-            education: profile.education,
-            maxBulletsPerRole: profile.maxBulletsPerRole,
-            skills: profile.skills,
-            stories: profile.stories,
-            customAnswers: profile.customAnswers,
-          },
-          questions: [{ fieldId: 'f-why', question: 'Why do you want to work here?' }],
-        }),
-      }),
-    );
     expect(await getPipelineRun(7)).toMatchObject({ status: 'review', jobInfo, answers });
   });
 
@@ -1725,6 +1751,7 @@ describe('the backend adapter', () => {
           bytes: [37, 80, 68, 70],
         },
       },
+      { frameId: 0 },
       expect.any(Function),
     );
     expect(fetch).not.toHaveBeenCalledWith(
@@ -1741,5 +1768,474 @@ describe('the backend adapter', () => {
       status: 'saved',
       applicationId: 'application-1',
     });
+  });
+});
+
+describe('runAnalysis', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  it('stops at the job’s requirements, before paying for a resume or an answer', async () => {
+    const deps = makeDeps();
+    await reportDetectedPage(7, 0, { fields: [questionField] });
+
+    await runAnalysis(7, JOB_URL, 'A posting', deps);
+
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'analyzed',
+      jobInfo,
+      tailoredResume: null,
+    });
+    expect(deps.backend.tailorResume).not.toHaveBeenCalled();
+    expect(deps.backend.answerQuestions).not.toHaveBeenCalled();
+  });
+
+  it('brings the previous result back when analyzing the same job again fails', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    const before = (await getPipelineRun(7))!;
+
+    await runAnalysis(
+      7,
+      JOB_URL,
+      'A corrected posting',
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(new Error('down')) }),
+    );
+
+    expect(await getPipelineRun(7)).toEqual({
+      ...before,
+      // What the candidate had typed is not lost with the attempt.
+      jobDescription: 'A corrected posting',
+      failure: { step: 'analysis', kind: 'unknown' },
+    });
+  });
+
+  it('does not bring back another job’s result', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    await runAnalysis(
+      7,
+      'https://boards.greenhouse.io/acme/jobs/2',
+      'Another posting',
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(new Error('down')) }),
+    );
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'analyze-error', previous: null });
+  });
+
+  it('keeps saving onto the run’s own Application, and does not call it a duplicate', async () => {
+    await seedReviewRun(7, [emailField], JOB_URL);
+    const deps = makeDeps();
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    await prepareRun(7, JOB_URL, profile, 'A corrected posting', deps);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    expect(deps.backend.findApplicationDuplicates).not.toHaveBeenCalled();
+    expect(deps.backend.saveApplication).toHaveBeenCalledTimes(1);
+    expect(deps.backend.updateApplication).toHaveBeenCalledWith('application-1', expect.anything());
+  });
+
+  it('reuses the create key of a save it superseded, so one job cannot become two records', async () => {
+    await seedReviewRun(7, [emailField], JOB_URL);
+    const deps = makeDeps({
+      saveApplication: vi.fn().mockRejectedValue(new HttpError('timeout', '/applications', 'slow')),
+    });
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    await prepareRun(7, JOB_URL, profile, 'A corrected posting', deps);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    const [first, second] = vi.mocked(deps.backend.saveApplication).mock.calls;
+    expect(second![1]).toBe(first![1]);
+  });
+
+  it('carries on with a job that was only saved for later, onto that same record', async () => {
+    const deps = makeDeps({
+      findApplicationDuplicates: vi.fn().mockResolvedValue({
+        count: 1,
+        latest: {
+          id: 'saved-1',
+          company: 'Acme',
+          roleTitle: 'Senior Engineer',
+          stage: 'saved',
+          createdAt: LATER,
+        },
+      }),
+    });
+    await reportDetectedPage(7, 0, { fields: [emailField] });
+    await prepareRun(7, JOB_URL, profile, 'A posting', deps);
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'review', applicationId: 'saved-1' });
+
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    expect(deps.backend.updateApplication).toHaveBeenCalledWith('saved-1', expect.anything());
+    // Only out of `saved`: a Stage the candidate has since moved it to stands.
+    expect(deps.backend.setApplicationStage).toHaveBeenCalledWith('saved-1', 'applied', 'saved');
+  });
+});
+
+describe('several jobs on one page, told apart by nothing in the URL that counts', () => {
+  const BACKEND_URL = 'https://acme.com/careers#backend';
+  const FRONTEND_URL = 'https://acme.com/careers#frontend';
+  const frontend = { ...jobInfo, roleTitle: 'Frontend Engineer' };
+  const onFile = (id: string, roleTitle: string, stage: 'applied' | 'saved') =>
+    vi.fn().mockResolvedValue({
+      count: 1,
+      latest: { id, company: 'Acme', roleTitle, stage, createdAt: LATER },
+    });
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    stubChrome();
+    await seedReviewRun(7, [emailField], BACKEND_URL);
+    await runFill(7, profile, makeDeps());
+    await runSaveApplication(7, makeDeps());
+  });
+
+  it('says the page was already applied from, and leaves the first record alone', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue(frontend),
+      findApplicationDuplicates: onFile('application-1', 'Senior Engineer', 'applied'),
+    });
+    await runAnalysis(7, FRONTEND_URL, 'The frontend posting', deps);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'duplicate',
+      applicationId: null,
+      duplicateOf: { id: 'application-1' },
+    });
+
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps, true);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+
+    expect(deps.backend.updateApplication).not.toHaveBeenCalled();
+    expect(deps.backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ roleTitle: 'Frontend Engineer', stage: 'applied' }),
+      (await getPipelineRun(7))!.saveKey,
+    );
+  });
+
+  it('never reuses the first job’s create key, which would overwrite its record', async () => {
+    const { saveKey } = (await getPipelineRun(7))!;
+    const deps = makeDeps({ extractJob: vi.fn().mockResolvedValue(frontend) });
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps);
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    expect(vi.mocked(deps.backend.saveApplication).mock.calls[0]![1]).not.toBe(saveKey);
+  });
+
+  it('still tells them apart after an attempt that never got as far as the role', async () => {
+    await runAnalysis(
+      7,
+      FRONTEND_URL,
+      'The frontend posting',
+      makeDeps({ extractJob: vi.fn().mockRejectedValue(new Error('down')) }),
+    );
+    const deps = makeDeps({ extractJob: vi.fn().mockResolvedValue(frontend) });
+    await prepareRun(7, FRONTEND_URL, profile, 'The frontend posting', deps);
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'review', applicationId: null });
+  });
+
+  it('takes an unchanged posting for the same job, however the model words the role', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue({ ...jobInfo, roleTitle: 'Sr. Engineer' }),
+    });
+    await runAnalysis(7, BACKEND_URL, 'Senior Engineer at Acme...', deps);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'analyzed',
+      applicationId: 'application-1',
+    });
+  });
+
+  it('does not apply onto another role that was saved for later', async () => {
+    const deps = makeDeps({
+      extractJob: vi.fn().mockResolvedValue(frontend),
+      findApplicationDuplicates: onFile('saved-1', 'Senior Engineer', 'saved'),
+    });
+    await runAnalysis(8, FRONTEND_URL, 'The frontend posting', deps);
+    expect(await getPipelineRun(8)).toMatchObject({ status: 'analyzed', applicationId: null });
+  });
+});
+
+describe('an Application deleted on the dashboard', () => {
+  const gone = () => new HttpError('http', '/applications/application-1', 'not found', 404);
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    stubChrome();
+    await seedReviewRun(7, [emailField], JOB_URL);
+    await runFill(7, profile, makeDeps());
+    await runSaveApplication(7, makeDeps());
+    await runFill(7, profile, makeDeps());
+  });
+
+  it('is recorded anew by the next save', async () => {
+    const deps = makeDeps({
+      updateApplication: vi.fn().mockRejectedValue(gone()),
+      saveApplication: vi.fn().mockResolvedValue({ id: 'application-2' }),
+    });
+    expect(await runSaveApplication(7, deps)).toBe('application-2');
+    expect(deps.backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'applied' }),
+      expect.any(String),
+    );
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'saved',
+      applicationId: 'application-2',
+      applicationStage: 'applied',
+    });
+  });
+
+  it('is not mistaken for a save that failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const deps = makeDeps({ updateApplication: vi.fn().mockRejectedValue(new Error('down')) });
+    expect(await runSaveApplication(7, deps)).toBeNull();
+    expect(deps.backend.saveApplication).not.toHaveBeenCalled();
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'save-error',
+      applicationId: 'application-1',
+    });
+  });
+});
+
+describe('runTailor', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  it('uses the form on the page now, which may have mounted after the analysis', async () => {
+    await runAnalysis(7, JOB_URL, 'A posting', makeDeps());
+    await reportDetectedPage(7, 0, { fields: [questionField] });
+    await runTailor(7, profile, makeDeps());
+    expect(await getPipelineRun(7)).toMatchObject({
+      jobPageData: { fields: [questionField] },
+      answers,
+    });
+  });
+
+  it('works from the stored Profile, not the copy the panel loaded earlier', async () => {
+    const stored = { ...profile, skills: ['Rust'] };
+    const deps = makeDeps({ getProfile: vi.fn().mockResolvedValue(stored) });
+    await prepareRun(7, JOB_URL, profile, 'A posting', deps);
+    expect(deps.backend.tailorResume).toHaveBeenCalledWith(
+      stored,
+      jobInfo,
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('works from the panel’s copy when the stored Profile cannot be read', async () => {
+    const deps = makeDeps({ getProfile: vi.fn().mockRejectedValue(new Error('down')) });
+    await prepareRun(7, JOB_URL, profile, 'A posting', deps);
+    expect(deps.backend.tailorResume).toHaveBeenCalledWith(
+      profile,
+      jobInfo,
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('fails on its own, keeping the analysis so only the tailoring is retried', async () => {
+    const failing = makeDeps({ tailorResume: vi.fn().mockRejectedValue(new Error('down')) });
+    await prepareRun(7, JOB_URL, profile, 'A posting', failing);
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'tailor-error',
+      jobInfo,
+      failure: { step: 'tailor' },
+    });
+
+    const deps = makeDeps();
+    await runTailor(7, profile, deps);
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'review', failure: null });
+    expect(deps.backend.extractJob).not.toHaveBeenCalled();
+  });
+});
+
+describe('cancelRun', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  const never = <T>(_first: unknown, second?: unknown, third?: unknown) =>
+    new Promise<T>((_resolve, reject) => {
+      const signal = (third ?? second) as AbortSignal;
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+
+  it('stops a first analysis and leaves the description to edit', async () => {
+    const extractJob = vi.fn(never<JobInfo>);
+    const running = runAnalysis(7, JOB_URL, 'A posting', makeDeps({ extractJob }));
+    await vi.waitFor(() => expect(extractJob).toHaveBeenCalled());
+
+    await cancelRun(7, (await getPipelineRun(7))!.runId);
+    await running;
+
+    expect(extractJob.mock.calls[0]![1]).toMatchObject({ aborted: true });
+    expect(await getPipelineRun(7)).toBeNull();
+    expect(await getJobContext(7)).toMatchObject({ jobDescription: 'A posting' });
+  });
+
+  it('goes back to the previous result of the same job', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    const before = (await getPipelineRun(7))!;
+    await runAnalysis(7, JOB_URL, 'A corrected posting', makeDeps());
+
+    await cancelRun(7, (await getPipelineRun(7))!.runId);
+
+    expect(await getPipelineRun(7)).toEqual({ ...before, jobDescription: 'A corrected posting' });
+  });
+
+  it('stops tailoring but keeps the analysis', async () => {
+    await runAnalysis(7, JOB_URL, 'A posting', makeDeps());
+    const tailorResume = vi.fn(never<TailoredResume>);
+    const running = runTailor(7, profile, makeDeps({ tailorResume }));
+    await vi.waitFor(() => expect(tailorResume).toHaveBeenCalled());
+
+    await cancelRun(7, (await getPipelineRun(7))!.runId);
+    await running;
+
+    expect(await getPipelineRun(7)).toMatchObject({ status: 'analyzed', failure: null });
+  });
+
+  it('ignores a run the tab no longer holds, and one that is past preparing', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    const before = (await getPipelineRun(7))!;
+    await cancelRun(7, 'another-run');
+    await cancelRun(7, before.runId);
+    expect(await getPipelineRun(7)).toEqual(before);
+  });
+});
+
+describe('a form with several pages', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  it('fills a question that first appears later from the Profile, and keeps the answer on the run', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    const notice: DetectedField = { ...questionField, label: 'What is your notice period?' };
+    const candidate = {
+      ...profile,
+      customAnswers: [{ question: 'What is your notice period?', answer: 'Two weeks' }],
+    };
+    const deps = makeDeps({ scan: vi.fn().mockResolvedValue({ fields: [notice] }) });
+
+    await runFill(7, candidate, deps);
+
+    // The next page reuses the first page's field id, so only the wording tells them apart.
+    expect(deps.page.fill).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ values: { 'f-why': 'Two weeks' } }),
+      0,
+    );
+    expect((await getPipelineRun(7))!.answers).toEqual([
+      ...answers,
+      {
+        fieldId: 'f-why',
+        question: 'What is your notice period?',
+        answer: 'Two weeks',
+        sourceStoryIds: [],
+      },
+    ]);
+  });
+
+  it('keeps an edit made while the form was being filled', async () => {
+    await seedReviewRun(7, [questionField], JOB_URL);
+    const { runId } = (await getPipelineRun(7))!;
+    const edited = [{ ...answers[0]!, answer: 'Edited meanwhile.' }];
+    const deps = makeDeps({
+      fill: vi.fn(async () => {
+        await applyPanelEdit(7, runId, { answers: edited, jobDescription: 'A posting' });
+        return { ok: true as const, filledFieldIds: ['f-why'], resumeAttached: false };
+      }),
+    });
+    await runFill(7, profile, deps);
+    expect((await getPipelineRun(7))!.answers).toEqual(edited);
+  });
+});
+
+describe('the resume that was sent', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  it('is what the Application records, whatever is edited after the fill', async () => {
+    await seedReviewRun(7, [resumeField], JOB_URL);
+    const deps = makeDeps();
+    await runFill(7, profile, deps);
+    const { runId } = (await getPipelineRun(7))!;
+    await applyPanelEdit(7, runId, {
+      answers: [],
+      jobDescription: 'A posting',
+      tailoredResume: { skills: ['Edited later'], workExperience: [] },
+    });
+    await runSaveApplication(7, deps);
+
+    const [payload] = vi.mocked(deps.backend.saveApplication).mock.calls[0]!;
+    expect(payload.tailoredResume).toEqual(tailoredResume);
+    expect(payload.resumeProfile).toMatchObject({ fullName: 'Jane Doe' });
+    expect(payload.resumeProfile).not.toHaveProperty('screeningAnswers');
+  });
+
+  it('has no printed header when the form took no resume', async () => {
+    await seedReviewRun(7, [emailField], JOB_URL);
+    const deps = makeDeps();
+    await runFill(7, profile, deps);
+    await runSaveApplication(7, deps);
+    expect(vi.mocked(deps.backend.saveApplication).mock.calls[0]![0].resumeProfile).toBeNull();
+  });
+});
+
+describe('runSaveForLater', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    stubChrome();
+  });
+
+  it('records an analyzed job as saved, with the untailored resume, and applies onto it later', async () => {
+    const deps = makeDeps({
+      getProfile: vi.fn().mockResolvedValue({ ...profile, skills: ['Rust'] }),
+    });
+    await runAnalysis(7, JOB_URL, 'A posting', deps);
+    const { runId } = (await getPipelineRun(7))!;
+
+    expect(await runSaveForLater(7, runId, profile, deps)).toBe(true);
+
+    expect(deps.backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: 'saved',
+        source: 'autofill',
+        company: 'Acme',
+        rawDescription: 'A posting',
+        tailoredResume: { skills: ['Rust'], workExperience: [] },
+      }),
+      runId,
+    );
+    expect(await getPipelineRun(7)).toMatchObject({
+      status: 'analyzed',
+      applicationId: 'application-1',
+      applicationStage: 'saved',
+    });
+
+    // Pressing it twice is not two records.
+    expect(await runSaveForLater(7, runId, profile, deps)).toBe(true);
+    expect(deps.backend.saveApplication).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failure, and refuses a run the tab no longer holds', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const deps = makeDeps({ saveApplication: vi.fn().mockRejectedValue(new Error('down')) });
+    await runAnalysis(7, JOB_URL, 'A posting', deps);
+    const { runId } = (await getPipelineRun(7))!;
+    expect(await runSaveForLater(7, runId, profile, deps)).toBe(false);
+    expect(await runSaveForLater(7, 'another-run', profile, deps)).toBe(false);
+    expect(await getPipelineRun(7)).toMatchObject({ applicationId: null });
   });
 });

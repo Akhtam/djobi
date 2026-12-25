@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ApplicationListItemSchema,
   ApplicationSchema,
   ApplicationSnapshotSchema,
   ApplicationStageSchema,
@@ -113,7 +114,9 @@ const validApplication = {
   answers: [validQuestionAnswer],
   source: 'autofill' as const,
   stage: 'applied' as const,
+  stageHistory: [{ stage: 'applied' as const, at: '2026-08-07T00:00:00.000Z' }],
   notes: [],
+  resumeProfile: null,
   rawDescription: null,
   extractionVersion: null,
   requirementEvidence: null,
@@ -312,9 +315,8 @@ describe('ProfileSchema', () => {
 });
 
 /**
- * The bootstrap every extension surface runs through. A Profile is read back from jsonb exactly as
- * it was written, so one saved before a field existed comes back without it — and the options form
- * binds straight to those keys, so a missing one used to crash the page on render.
+ * A Profile saved before a field existed comes back from jsonb without it, and the options form
+ * binds straight to those keys, so a missing one would crash the page.
  */
 describe('parseProfile', () => {
   it('completes a Profile saved before a field existed, rather than rejecting it', () => {
@@ -365,10 +367,12 @@ describe('parseProfile', () => {
   it.each([
     ['nothing stored yet', undefined],
     ['a null column', null],
-    ['a value that is not a Profile at all', { fullName: 42, skills: 'TypeScript' }],
   ])('falls back to an empty Profile for %s', (_label, stored) => {
-    // A blank form the candidate can fill in beats a page that won't load.
     expect(parseProfile(stored)).toEqual(EMPTY_PROFILE);
+  });
+
+  it('throws on a stored value it cannot read, so no empty form can be saved over it', () => {
+    expect(() => parseProfile({ fullName: 42, skills: 'TypeScript' })).toThrow();
   });
 });
 
@@ -621,9 +625,8 @@ describe('QuestionAnswerSchema', () => {
   });
 
   it('reads a missing sourceStoryIds as an empty one, rather than failing the whole batch of answers', () => {
-    // The model omits the key instead of sending `[]` when an answer drew on no story. This used
-    // to reject, and because `callStructured` validates the tool input as a single object, one
-    // omission took every other answer down with it.
+    // The model omits the key instead of sending `[]` when an answer drew on no story. The whole
+    // tool input is validated as one object, so rejecting it would lose every other answer too.
     const result = QuestionAnswerSchema.safeParse({
       fieldId: 'field-2',
       question: 'Why this company?',
@@ -725,6 +728,7 @@ describe('ApplicationSnapshotSchema', () => {
     createdAt: _createdAt,
     source: _source,
     stage: _stage,
+    stageHistory: _stageHistory,
     notes: _notes,
     ...snapshot
   } = validApplication;
@@ -888,5 +892,20 @@ describe('NewApplicationSchema', () => {
         false,
       );
     }
+  });
+});
+
+describe('ApplicationListItemSchema', () => {
+  it('is an Application minus the fields no list shows', () => {
+    const dropped = Object.keys(ApplicationSchema.shape).filter(
+      (key) => !(key in ApplicationListItemSchema.shape),
+    );
+
+    expect(dropped.sort()).toEqual([
+      'bulletProvenance',
+      'extractionVersion',
+      'rawDescription',
+      'resumeProfile',
+    ]);
   });
 });

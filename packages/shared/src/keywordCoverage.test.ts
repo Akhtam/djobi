@@ -189,4 +189,36 @@ describe('keywordCoverage', () => {
 
     expect(entry.verdict).toBe('missing');
   });
+
+  it.each([
+    ['Go', 'Helped two teams go live on time'],
+    ['R', 'Ran the R&D budget'],
+    ['C', 'Wrote the scheduler in C++'],
+  ])('does not count another word as the short keyword %s', (keyword, bullet) => {
+    const [entry] = coverage(resume({ workExperience: [role([bullet])] }), jobInfo([keyword]));
+    expect(entry.verdict).toBe('missing');
+  });
+
+  it('finds a short keyword a bullet really names', () => {
+    const [entry] = coverage(
+      resume({ workExperience: [role(['Wrote the billing service in Go'])] }),
+      jobInfo(['Go']),
+    );
+    expect(entry.verdict).toBe('experience');
+  });
+
+  it('finds a keyword the resume carries only in a project', () => {
+    const project = {
+      name: 'Tidepool',
+      description: 'A queue',
+      bullets: ['Written in Rust'],
+      link: null,
+      technologies: null,
+    };
+    const [entry] = keywordCoverage(resume(), jobInfo(['Rust']), {
+      workExperience: [],
+      projects: [project],
+    });
+    expect(entry).toMatchObject({ verdict: 'experience', evidence: 'Written in Rust' });
+  });
 });

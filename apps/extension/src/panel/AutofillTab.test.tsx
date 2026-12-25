@@ -10,17 +10,20 @@ import {
   JOB_DESCRIPTION,
   answers,
   callsOfType,
+  analyzeAndTailor,
   clickAnalyze,
+  clickTailor,
   deferred,
   jobPageData,
   panelClient,
+  panelRawClient,
   profile,
   questionField,
   resetPanelTestEnv,
   stubChrome,
   tailoredResume,
 } from './panelTestHarness';
-import type { DetectedField } from '@djobi/shared';
+import type { DetectedField, JobInfo, Profile, TailoredResume } from '@djobi/shared';
 import { fakeSessionStorage } from '../lib/fakeSessionStorage';
 import type { PostingReadOutcome } from '../lib/pageClient';
 import { reportDetectedPage } from '../lib/tabStore/detectedPage';
@@ -32,9 +35,11 @@ import { HttpError } from '../lib/callBackend';
 /** The tab as the shell mounts it: a Profile, the real run handle, and nothing else. */
 function AutofillHarness({
   onRefineAnswer = () => {},
+  onProfileSaved = () => {},
   readPosting,
 }: {
   onRefineAnswer?: (fieldId: string, question: string, currentAnswer: string) => void;
+  onProfileSaved?: (profile: Profile) => void;
   readPosting?: (tabId: number) => Promise<PostingReadOutcome>;
 }) {
   const activeRun = useActiveRun(true);
@@ -44,6 +49,7 @@ function AutofillHarness({
       profile={profile}
       activeRun={activeRun}
       onRefineAnswer={onRefineAnswer}
+      onProfileSaved={onProfileSaved}
       readPosting={readPosting}
       hidden={false}
     />
@@ -67,6 +73,29 @@ describe('AutofillTab', () => {
     expect(screen.getByLabelText('Job description')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Extract job posting' })).toBeInTheDocument();
     expect(callsOfType(sendMessage, 'START_ANALYSIS')).toHaveLength(0);
+  });
+
+  it('asks before using a form another site embeds, and offers to fill it once allowed', async () => {
+    await stubChrome({ tabUrl: 'https://careers.acme.com/1', profile, jobPageData: null });
+    render(<AutofillHarness />);
+    await screen.findByText('No form detected yet');
+
+    await act(() =>
+      reportDetectedPage(
+        1,
+        5,
+        jobPageData,
+        'https://careers.acme.com/1',
+        'https://forms.example.net/apply',
+      ),
+    );
+    const allow = await screen.findByRole('button', { name: 'Allow forms.example.net' });
+    expect(screen.queryByRole('button', { name: /quick fill/i })).not.toBeInTheDocument();
+
+    fireEvent.click(allow);
+
+    expect(await screen.findByRole('button', { name: /quick fill/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Allow/ })).not.toBeInTheDocument();
   });
 
   it('scrapes into the editable textarea without starting Analysis automatically', async () => {
@@ -168,7 +197,7 @@ describe('AutofillTab', () => {
       jobPageData: null,
     });
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     act(() => navigate(1, `${overviewUrl}/application`));
@@ -181,12 +210,11 @@ describe('AutofillTab', () => {
     expect(await screen.findByText(/1 optional question won't be filled/i)).toBeInTheDocument();
     // The warning is advisory: Fill still writes every field that does have a reviewed answer.
     expect(screen.getByRole('button', { name: 'Fill form' })).not.toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Draft answers' }));
 
-    await vi.waitFor(() => expect(screen.queryByText(/won't be filled/i)).not.toBeInTheDocument());
-    // The warning clears the moment Re-analyze is clicked, so wait for the replacement run rather
-    // than the warning: Fill is offered again only once the new analysis has actually landed.
-    expect(await screen.findByRole('button', { name: 'Fill form' })).not.toBeDisabled();
+    // Drafted onto this run: what was already reviewed is not thrown away for one new question.
+    expect(await screen.findByDisplayValue('Draft answer.')).toBeInTheDocument();
+    expect(screen.queryByText(/won't be filled/i)).not.toBeInTheDocument();
   });
 
   it('names the required questions Fill will leave blank, and only those', async () => {
@@ -198,7 +226,7 @@ describe('AutofillTab', () => {
       jobPageData: null,
     });
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     act(() => navigate(1, `${overviewUrl}/application`));
@@ -218,16 +246,18 @@ describe('AutofillTab', () => {
     });
 
     expect(await screen.findByText(/2 required questions won't be filled/i)).toBeInTheDocument();
-    expect(screen.getByText('Do you require visa sponsorship?')).toBeInTheDocument();
-    expect(screen.getByText('When can you start?')).toBeInTheDocument();
+    expect(
+      screen.getByText('Do you require visa sponsorship?', { selector: 'li' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('When can you start?', { selector: 'li' })).toBeInTheDocument();
     // The optional one is not named — the list exists to show what blocks a submission.
-    expect(screen.queryByText(questionField.label)).not.toBeInTheDocument();
+    expect(screen.queryByText(questionField.label, { selector: 'li' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Fill form' })).not.toBeDisabled();
   });
 
   it('leaves the paste box empty even when a form is detected, and keeps Analyze disabled until something is pasted', async () => {
-    // Detecting the form says nothing about the posting: the application page is a different page
-    // from the job ad, which is why the scrape it used to be pre-filled from was dropped.
+    // The application page is a different page from the job ad, so detecting the form must not
+    // pre-fill the description.
     const { sendMessage } = await stubChrome({
       tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
       profile,
@@ -286,7 +316,6 @@ describe('AutofillTab', () => {
       type: 'START_ANALYSIS',
       tabId: 1,
       tabUrl: 'https://example.com',
-      profile,
       jobDescription: 'Pasted job description text.',
       force: false,
     });
@@ -311,7 +340,7 @@ describe('AutofillTab', () => {
     render(<AutofillHarness />);
     await screen.findByRole('button', { name: 'Analyze' });
 
-    await clickAnalyze('Pasted job description text.');
+    await analyzeAndTailor('Pasted job description text.');
 
     await vi.waitFor(() => expect(callsOfType(sendMessage, 'START_ANALYSIS')).toHaveLength(1));
     expect(callsOfType(sendMessage, 'START_ANALYSIS')[0]![0]!).toEqual(
@@ -326,7 +355,7 @@ describe('AutofillTab', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
 
     await screen.findByText('Senior Engineer at Acme');
     expect(screen.getByDisplayValue('Draft answer.')).toBeInTheDocument();
@@ -338,7 +367,7 @@ describe('AutofillTab', () => {
 
     render(<AutofillHarness />);
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
-    await clickAnalyze();
+    await analyzeAndTailor();
 
     expect(await screen.findByRole('note')).toHaveTextContent(
       "Read your tailored resume before you fill the form. Check every bullet, and change anything that doesn't sound like your actual experience.",
@@ -349,7 +378,7 @@ describe('AutofillTab', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit job description' }));
@@ -365,7 +394,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit job description' }));
@@ -383,7 +412,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit job description' }));
@@ -413,6 +442,7 @@ describe('AutofillTab', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
+    await clickTailor();
     await screen.findByText('Senior Engineer at Acme');
   });
 
@@ -472,6 +502,7 @@ describe('AutofillTab', () => {
           roleTitle: 'Senior Engineer',
           stage: 'onsite' as const,
           createdAt: '2026-08-03T10:00:00.000Z',
+          appliedAt: '2026-08-03T10:00:00.000Z',
         },
       ],
     });
@@ -483,8 +514,8 @@ describe('AutofillTab', () => {
     // The stage is the half that says whether re-applying is even sensible: a live process reads
     // very differently from a rejection, and a date alone reports neither.
     await screen.findByText('Senior Engineer at Acme · Onsite');
-    // The review never appears — the point of the guard is that no analysis ran at all.
-    expect(screen.queryByRole('button', { name: 'Edit job description' })).not.toBeInTheDocument();
+    // The point of the guard is that no analysis ran at all.
+    expect(panelRawClient().extractJob).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Analyze and apply anyway' }));
 
@@ -505,8 +536,16 @@ describe('AutofillTab', () => {
       profile,
       jobPageData,
       existingApplications: [
-        { ...application, createdAt: '2026-08-03T10:00:00.000Z' },
-        { ...application, createdAt: '2026-07-02T10:00:00.000Z' },
+        {
+          ...application,
+          createdAt: '2026-08-03T10:00:00.000Z',
+          appliedAt: '2026-08-03T10:00:00.000Z',
+        },
+        {
+          ...application,
+          createdAt: '2026-07-02T10:00:00.000Z',
+          appliedAt: '2026-07-02T10:00:00.000Z',
+        },
       ],
     });
 
@@ -577,7 +616,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save application' }));
@@ -591,11 +630,11 @@ describe('AutofillTab', () => {
       tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
       profile,
       jobPageData,
-      dispatchFailures: [null, null, 'Could not establish connection.'],
+      dispatchFailures: [null, null, null, 'Could not establish connection.'],
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save application' }));
@@ -614,7 +653,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -662,7 +701,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
     await screen.findByText(/Save the application when you're ready/);
@@ -682,7 +721,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
     await screen.findByText(/Save the application when you're ready/);
@@ -716,7 +755,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -742,16 +781,16 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     expect(await screen.findByText(/1 required question won't be filled/i)).toBeInTheDocument();
-    expect(screen.getAllByText(screeningQuestion.label)).toHaveLength(1);
+    expect(screen.getAllByText(screeningQuestion.label, { selector: 'li' })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
     await screen.findByText(/didn't take a value/);
     // The prediction is gone; the page's own account of the fill is the only list left.
     expect(screen.queryByText(/won't be filled/i)).not.toBeInTheDocument();
-    expect(screen.getAllByText(screeningQuestion.label)).toHaveLength(1);
+    expect(screen.getAllByText(screeningQuestion.label, { selector: 'li' })).toHaveLength(1);
   });
 
   it('reports a fill that wrote nothing as a failure, not as a success with an empty warning list', async () => {
@@ -767,7 +806,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -776,10 +815,8 @@ describe('AutofillTab', () => {
   });
 
   it('distinguishes a form it never found from one that kept nothing it was given', async () => {
-    // Both are zero fields written, and they used to share one banner telling the user to reload
-    // the page. That advice is wrong here: the form was detected perfectly well and the *page*
-    // rejected every write, so reloading changes nothing and the reload advice sends the user
-    // after the wrong problem.
+    // No fields written, but the form was detected and the page rejected every write. Reloading
+    // would change nothing, so this must not share the "reload the page" advice.
     await stubChrome({
       tabUrl: 'https://jobs.lever.co/acme/1/apply',
       profile,
@@ -788,7 +825,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -805,7 +842,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -822,7 +859,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     const fillButton = await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(fillButton);
     fireEvent.click(fillButton);
@@ -842,7 +879,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save application' }));
@@ -862,7 +899,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     activate(2);
@@ -879,7 +916,7 @@ describe('AutofillTab', () => {
       tabId: 1,
     });
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Fill form' }));
     await screen.findByRole('button', { name: 'Save application' });
 
@@ -906,7 +943,7 @@ describe('AutofillTab', () => {
     });
 
     const first = render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
     fireEvent.change(screen.getByDisplayValue('Draft answer.'), {
       target: { value: 'Edited answer.' },
@@ -939,7 +976,7 @@ describe('AutofillTab', () => {
       tabId: 1,
     });
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Fill form' }));
     await screen.findByRole('button', { name: 'Save application' });
     fireEvent.click(screen.getByRole('button', { name: 'Edit job description' }));
@@ -965,7 +1002,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
     expect(screen.getByDisplayValue('Draft answer.')).toBeInTheDocument();
 
@@ -983,7 +1020,7 @@ describe('AutofillTab', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     expect(screen.getByRole('button', { name: 'Preview tailored resume' })).toBeInTheDocument();
@@ -999,7 +1036,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
 
     const frame = await screen.findByTitle('Tailored resume');
@@ -1013,7 +1050,7 @@ describe('AutofillTab', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByText('Senior Engineer at Acme');
 
     // The fake backend's analysis always answers with the neutral, bulletless fixture — real
@@ -1057,7 +1094,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
     await screen.findByTitle('Tailored resume');
 
@@ -1066,42 +1103,6 @@ describe('AutofillTab', () => {
 
     expect(screen.queryByTitle('Tailored resume')).not.toBeInTheDocument();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:resume-preview');
-  });
-
-  it('keeps the resume preview when a Re-analyze that cannot run is clicked', async () => {
-    const overviewUrl = 'https://jobs.ashbyhq.com/acme/job-id';
-    const { navigate, sendMessage } = await stubChrome({
-      tabUrl: overviewUrl,
-      tabId: 1,
-      profile,
-      jobPageData: null,
-      renderResumePdf: async () => new Uint8Array([37, 80, 68, 70]).buffer,
-    });
-
-    render(<AutofillHarness />);
-    await clickAnalyze();
-    await screen.findByText('Senior Engineer at Acme');
-
-    // The unfilled-questions notice carries the one Re-analyze that is offered whatever the Job
-    // Description says — the editor's is disabled on an empty one. Rendering the PDF is expensive
-    // enough that dropping it for an analysis that never starts is a real cost to the candidate.
-    act(() => navigate(1, `${overviewUrl}/application`));
-    await reportDetectedPage(1, 0, { fields: [{ ...questionField, required: false }] });
-    await screen.findByText(/1 optional question won't be filled/i);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Preview tailored resume' }));
-    await screen.findByTitle('Tailored resume');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit job description' }));
-    fireEvent.change(screen.getByDisplayValue(JOB_DESCRIPTION), { target: { value: '' } });
-    const [noticeReanalyze, editorReanalyze] = screen.getAllByRole('button', {
-      name: 'Re-analyze',
-    });
-    expect(editorReanalyze).toBeDisabled();
-    fireEvent.click(noticeReanalyze!);
-
-    expect(screen.getByTitle('Tailored resume')).toBeInTheDocument();
-    expect(callsOfType(sendMessage, 'START_ANALYSIS')).toHaveLength(1);
   });
 
   it('shows an error message when the resume PDF fails to render', async () => {
@@ -1114,7 +1115,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't build the preview/i);
@@ -1131,7 +1132,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
     act(() => navigate(1, 'https://boards.greenhouse.io/acme/jobs/2'));
     await act(async () => preview.resolve(new Uint8Array([37, 80, 68, 70]).buffer));
@@ -1150,7 +1151,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     // Navigating from inside `createObjectURL` is the point: it lands the invalidation in the one
     // window between the blob existing and the state that owns it being set.
     vi.mocked(URL.createObjectURL).mockImplementation(() => {
@@ -1176,7 +1177,7 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
     act(() => navigate(1, 'https://boards.greenhouse.io/acme/jobs/2'));
     await act(async () => preview.reject(new Error('stale failure')));
@@ -1195,7 +1196,7 @@ describe('AutofillTab', () => {
     });
 
     const panel = render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     fireEvent.click(await screen.findByRole('button', { name: 'Preview tailored resume' }));
     panel.unmount();
     await act(async () => preview.resolve(new Uint8Array([37, 80, 68, 70]).buffer));
@@ -1230,9 +1231,253 @@ describe('AutofillTab', () => {
     });
 
     render(<AutofillHarness />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
 
     expect(screen.queryByRole('button', { name: 'Refine with AI' })).toBeNull();
+  });
+});
+
+const JOB_URL = 'https://boards.greenhouse.io/acme/jobs/1';
+
+describe('AutofillTab: between analyzing and tailoring', () => {
+  beforeEach(resetPanelTestEnv);
+
+  it('shows the job and how the profile fits, and writes nothing until the candidate goes on', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData });
+    render(<AutofillHarness />);
+    await clickAnalyze();
+
+    await screen.findByText('Senior Engineer at Acme');
+    expect(panelRawClient().tailorResume).not.toHaveBeenCalled();
+    expect(panelRawClient().answerQuestions).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Fill form' })).not.toBeInTheDocument();
+
+    await clickTailor();
+    expect(await screen.findByRole('button', { name: 'Fill form' })).toBeEnabled();
+    expect(panelRawClient().extractJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed tailoring without reading the posting again', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData, tailorFailures: ['down', null] });
+    render(<AutofillHarness />);
+    await analyzeAndTailor();
+    await screen.findByText('Something went wrong tailoring your resume for this job.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', { name: 'Fill form' });
+    expect(panelRawClient().extractJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels an analysis back to the description it was given', async () => {
+    const extraction = deferred<JobInfo>();
+    await stubChrome({
+      tabUrl: JOB_URL,
+      profile,
+      jobPageData,
+      extractJob: () => extraction.promise,
+    });
+    render(<AutofillHarness />);
+    await clickAnalyze();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(JOB_DESCRIPTION)).toBeInTheDocument();
+  });
+
+  it('cancels a tailoring back to the analyzed job', async () => {
+    const tailoring = deferred<TailoredResume>();
+    await stubChrome({
+      tabUrl: JOB_URL,
+      profile,
+      jobPageData,
+      tailorResume: () => tailoring.promise,
+    });
+    render(<AutofillHarness />);
+    await analyzeAndTailor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByRole('button', { name: 'Tailor resume and draft answers' }),
+    ).toBeEnabled();
+  });
+
+  it('saves the job for later', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData });
+    render(<AutofillHarness />);
+    await clickAnalyze();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save for later' }));
+    expect(await screen.findByText(/Saved for later/)).toBeInTheDocument();
+    expect(panelRawClient().saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'saved' }),
+      expect.anything(),
+    );
+    expect(screen.queryByRole('button', { name: 'Save for later' })).not.toBeInTheDocument();
+  });
+
+  it('says so when the job could not be saved, and can try again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData, saveFailures: ['down', null] });
+    render(<AutofillHarness />);
+    await clickAnalyze();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save for later' }));
+    expect(await screen.findByText(/Couldn't save this job/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for later' }));
+    expect(await screen.findByText(/Saved for later/)).toBeInTheDocument();
+  });
+
+  it('lets a posting be corrected after the analysis of it failed', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData, analysisFailures: ['down', null] });
+    render(<AutofillHarness />);
+    await clickAnalyze();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit job description' }));
+    fireEvent.change(screen.getByDisplayValue(JOB_DESCRIPTION), { target: { value: 'Fixed.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+    await screen.findByText('Senior Engineer at Acme');
+    expect(vi.mocked(panelRawClient().extractJob).mock.calls[1]![0]).toBe('Fixed.');
+  });
+});
+
+describe('AutofillTab: Quick Fill', () => {
+  beforeEach(resetPanelTestEnv);
+
+  it('fills from the profile without a run, and says what is left', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData });
+    // The page answers scans here only through what it reported, so there is nothing to scan.
+    render(<AutofillHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Quick fill from profile' }));
+    expect(await screen.findByText(/Filled 2 fields/)).toBeInTheDocument();
+    expect(screen.getByText(questionField.label, { selector: 'li' })).toBeInTheDocument();
+    expect(await getPipelineRun(1)).toBeNull();
+  });
+
+  it('is not offered where no form was found', async () => {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData: null });
+    render(<AutofillHarness />);
+    await screen.findByRole('button', { name: 'Analyze' });
+    expect(screen.queryByRole('button', { name: 'Quick fill from profile' })).toBeNull();
+  });
+});
+
+describe('AutofillTab: questions', () => {
+  beforeEach(resetPanelTestEnv);
+
+  const visa: DetectedField = {
+    ...questionField,
+    id: 'f-visa',
+    label: 'Will you require visa sponsorship?',
+    inputType: 'select',
+    options: [
+      { label: 'Yes', selector: null },
+      { label: 'No', selector: null },
+    ],
+  };
+  const optional: DetectedField = {
+    ...questionField,
+    id: 'f-extra',
+    label: 'Anything else to add?',
+    required: false,
+  };
+
+  async function review(fields: DetectedField[], onProfileSaved = vi.fn()) {
+    await stubChrome({ tabUrl: JOB_URL, profile, jobPageData: { fields } });
+    render(<AutofillHarness onProfileSaved={onProfileSaved} />);
+    await analyzeAndTailor();
+    await screen.findByRole('button', { name: 'Fill form' });
+    return { onProfileSaved };
+  }
+
+  it('takes a choice by picking it, and leaves a declaration to the candidate', async () => {
+    await review([visa]);
+    expect(screen.getByText(/Only you can answer this/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Draft/ })).toBeNull();
+
+    fireEvent.change(screen.getByRole('combobox', { name: /visa sponsorship/ }), {
+      target: { value: 'No' },
+    });
+    await vi.waitFor(async () =>
+      expect((await getPipelineRun(1))!.answers).toMatchObject([
+        { fieldId: 'f-visa', question: visa.label, answer: 'No' },
+      ]),
+    );
+  });
+
+  it('drafts one optional question on request', async () => {
+    await review([optional]);
+    fireEvent.click(screen.getByRole('button', { name: 'Draft this one' }));
+    expect(await screen.findByDisplayValue('Draft answer.')).toBeInTheDocument();
+  });
+
+  it('says why a draft did not come, and leaves the question open', async () => {
+    await review([optional]);
+    vi.mocked(panelRawClient().answerQuestions).mockRejectedValueOnce(new Error('model is down'));
+    fireEvent.click(screen.getByRole('button', { name: 'Draft this one' }));
+    expect(await screen.findByText(/Couldn't draft that: model is down/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Draft this one' })).toBeEnabled();
+  });
+
+  it('offers to keep an answer the candidate wrote, never one it drafted', async () => {
+    const { onProfileSaved } = await review([questionField]);
+    expect(screen.queryByRole('button', { name: 'Use this answer next time' })).toBeNull();
+
+    fireEvent.change(screen.getByDisplayValue('Draft answer.'), { target: { value: 'Mine.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use this answer next time' }));
+
+    await vi.waitFor(() =>
+      expect(onProfileSaved).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customAnswers: [{ question: questionField.label, answer: 'Mine.' }],
+        }),
+      ),
+    );
+  });
+
+  it('says so when the profile could not be saved', async () => {
+    const { onProfileSaved } = await review([questionField]);
+    vi.mocked(panelRawClient().saveProfile).mockRejectedValueOnce(new Error('down'));
+    fireEvent.change(screen.getByDisplayValue('Draft answer.'), { target: { value: 'Mine.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use this answer next time' }));
+    expect(await screen.findByText(/Couldn't save that to your profile/)).toBeInTheDocument();
+    expect(onProfileSaved).not.toHaveBeenCalled();
+  });
+});
+
+describe('AutofillTab: after the candidate submits', () => {
+  beforeEach(resetPanelTestEnv);
+
+  /** A filled run whose submission was saved but never confirmed by the site. */
+  async function submitted() {
+    const { navigate, reportFromPage } = await stubChrome({
+      tabUrl: JOB_URL,
+      profile,
+      jobPageData,
+      tabId: 1,
+    });
+    render(<AutofillHarness />);
+    await analyzeAndTailor();
+    fireEvent.click(await screen.findByRole('button', { name: 'Fill form' }));
+    await screen.findByRole('button', { name: 'Save application' });
+    const { runId } = (await getPipelineRun(1))!;
+    reportFromPage({ type: 'REPORT_SUBMISSION', runId, answers: [] });
+    await screen.findByText(/Did your application for Senior Engineer at Acme go through/);
+    return { navigate };
+  }
+
+  it('asks whether it went out, still on the page that follows, and records a yes', async () => {
+    const { navigate } = await submitted();
+    act(() => navigate(1, 'https://acme.com/after'));
+    fireEvent.click(await screen.findByRole('button', { name: 'I submitted it' }));
+    await vi.waitFor(() =>
+      expect(panelRawClient().setApplicationStage).toHaveBeenCalledWith(
+        'application-1',
+        'applied',
+        'saved',
+      ),
+    );
+    await vi.waitFor(() => expect(screen.queryByText(/go through\?/)).not.toBeInTheDocument());
+  });
+
+  it('stops asking on a no, and leaves the application saved', async () => {
+    await submitted();
+    fireEvent.click(screen.getByRole('button', { name: 'Not yet' }));
+    await vi.waitFor(() => expect(screen.queryByText(/go through\?/)).not.toBeInTheDocument());
+    expect(panelRawClient().setApplicationStage).not.toHaveBeenCalled();
   });
 });

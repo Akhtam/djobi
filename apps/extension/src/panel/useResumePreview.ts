@@ -70,6 +70,7 @@ export function useResumePreview(
   // The blob outlives this hook's state, so an unmount with a preview on screen would leak it.
   useEffect(() => {
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node
       ++requestRef.current;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     };

@@ -14,6 +14,8 @@ export interface DuplicateApplication {
   stage: ApplicationStage;
   /** The *most recent* save for this posting — the lookup returns matches newest-first. */
   createdAt: string;
+  /** When the candidate applied; `null` while the job is only saved. See `appliedAt.ts`. */
+  appliedAt: string | null;
   /**
    * How many saved applications share this posting. Greater than one means repeated applications.
    */
@@ -41,6 +43,7 @@ export function duplicateApplicationOf(
     roleTitle: summary.latest.roleTitle,
     stage: summary.latest.stage,
     createdAt: summary.latest.createdAt,
+    appliedAt: summary.latest.appliedAt,
     count: summary.count,
   };
 }

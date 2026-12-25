@@ -15,6 +15,7 @@
  * | {@link matchByOverlap} | A paraphrase — neither contains the other. |
  * | {@link containsLabel} | A value inside a container that may hold more text. |
  * | {@link containsAsWords} | A term present in longer text (used by `keywordCoverage.ts`). |
+ * | {@link mentionsSkill} | The same for a skill name, which may be as short as `C`. |
  *
  * Every multi-candidate rule resolves through {@link uniqueMatch}: **more than one candidate means
  * no match** — guessing on e.g. a work-authorization declaration is worse than declining.
@@ -87,6 +88,31 @@ function startsWithAnswer(option: string, answer: string): boolean {
 export function containsAsWords(option: string, answer: string): boolean {
   const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(option);
+}
+
+/** Skill names of one or two characters, spelled as people write them. */
+const SHORT_SKILLS: ReadonlySet<string> = new Set([
+  ...['C', 'C#', 'F#', 'Go', 'R', 'JS', 'TS'],
+  ...['AI', 'ML', 'BI', 'CI', 'CD', 'DB', 'OS', 'QA', 'UI', 'UX', 'VR', 'AR'],
+]);
+
+/**
+ * Whether `word` is a skill name that {@link mentionsSkill} must match by its exact spelling: "Go"
+ * is a language, "go" almost always isn't.
+ */
+export function isShortSkill(word: string): boolean {
+  return SHORT_SKILLS.has(word);
+}
+
+/**
+ * Whether `text` mentions the skill `term`. As {@link containsAsWords}, except that a short skill
+ * matches only its own spelling, and not inside `C++`, `R&D` or `Go-to-market`. A `text` that is
+ * nothing but the term (a skills-list entry) matches in any case.
+ */
+export function mentionsSkill(text: string, term: string): boolean {
+  if (labelsMatch(text, term)) return true;
+  if (!isShortSkill(term)) return containsAsWords(text, term);
+  return new RegExp(`(^|[^A-Za-z0-9+#&])${term}(?!-to-)([^A-Za-z0-9+#&]|$)`).test(text);
 }
 
 /**

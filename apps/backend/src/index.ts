@@ -4,13 +4,16 @@
  */
 import 'dotenv/config';
 import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
 import { createApp } from './app.js';
 import { requireAuth } from './authMiddleware.js';
+import { recordClientAddress } from './clientAddress.js';
 import { postgresApplicationStore } from './db/postgresApplicationStore.js';
 import { postgresProfileStore } from './db/postgresProfileStore.js';
 import { configureOpenRouterKey } from './llm/client.js';
+import { extractUploadText } from './pdf/extractUploadText.js';
 
 // Node reads the key from `process.env`; a Worker entrypoint (ADR-0001) would pass its
 // request-scoped `env` instead.
@@ -21,12 +24,14 @@ const app = createApp({
   applicationStore: postgresApplicationStore,
   profileStore: postgresProfileStore,
   requireAuth: requireAuth(),
+  extractUploadText,
 });
 
 // Logger on a wrapper app: middleware added to `app` after its routes would never run for them
 // (Hono runs in registration order), and tests importing `app.ts` stay free of request logs.
 const server = new Hono();
 server.use(logger());
+server.use(recordClientAddress((c) => getConnInfo(c).remote.address));
 server.route('/', app);
 
 const port = Number(process.env.PORT ?? 5391);

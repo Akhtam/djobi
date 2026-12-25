@@ -353,7 +353,7 @@ export function createHttpTransport(options: HttpTransportOptions): HttpTranspor
       // reading: a route that promised JSON and sent nothing did not do what it said.
       parsed = raw ? JSON.parse(raw) : undefined;
     } catch {
-      // Previously this threw a raw `SyntaxError` straight past both apps' own error types.
+      // A raw `SyntaxError` would bypass both apps' error handling.
       throw new HttpError(
         'invalid-response',
         path,

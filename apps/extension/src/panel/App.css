@@ -383,6 +383,7 @@ body {
 }
 
 .question-card textarea,
+.question-card select,
 .question-card input {
   width: 100%;
   font: inherit;
@@ -402,18 +403,21 @@ body {
     background 120ms ease;
 }
 
-/* Single-line variant of the above: no resize handle, and no textarea min-height. */
+/* Single-line variants of the above: no resize handle, and no textarea min-height. */
+.question-card select,
 .question-card input {
   resize: none;
   min-height: 0;
 }
 
 .question-card textarea:hover,
+.question-card select:hover,
 .question-card input:hover {
   border-color: color-mix(in srgb, var(--border) 40%, var(--text-muted));
 }
 
 .question-card textarea:focus,
+.question-card select:focus,
 .question-card input:focus {
   outline: none;
   background: var(--surface);
@@ -433,13 +437,8 @@ body {
   color: var(--text);
 }
 
-/* Recoloured `.inline-error`: the run is still usable, so it must not read as a failure. Applied
-   alongside `.inline-error` rather than replacing it.
-
-   It also stacks rather than sitting beside its button. The side-by-side row the other banners use
-   suits their one-line "something went wrong" text; this one explains a choice in a few lines, and
-   at panel width that squeezes the prose into a narrow column beside the button. The remaining
-   banners keep the row — this is a layout for the long message, not a correction to the shared one. */
+/* Applied alongside `.inline-error`, recoloured because the run is still usable. It stacks above its
+   button: the message is several lines, and a row would squeeze it into a narrow column. */
 .inline-warning {
   flex-direction: column;
   align-items: flex-start;
@@ -449,7 +448,7 @@ body {
 }
 
 .inline-warning .inline-error-body {
-  /* Full width of the banner now that nothing shares the row. */
+  /* Full width of the banner: nothing shares the row. */
   align-self: stretch;
 }
 
@@ -490,9 +489,7 @@ body {
 
 .panel-footer {
   flex: 0 0 auto;
-  /* Explicit column + gap rather than the inline-whitespace the two full-width buttons used to fall
-     back on: that gap was a text node's line height, so the buttons read as one stuck-together pair
-     and it would vanish outright if the JSX were ever reformatted. */
+  /* An explicit gap: inline whitespace between the buttons would disappear if the JSX were reformatted. */
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -675,6 +672,67 @@ button:disabled {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
+}
+
+.question-required {
+  font-style: normal;
+  color: var(--danger);
+}
+
+.question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.question-actions .hint,
+.panel-footer .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fit-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fit-group h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fit-group em {
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+.quick-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.quick-fill p {
+  margin: 0 0 6px;
+}
+
+.submission-banner {
+  margin-bottom: 14px;
+  flex: 0 0 auto;
+}
+
+.submission-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.submission-actions button {
+  width: auto;
 }
 
 /*

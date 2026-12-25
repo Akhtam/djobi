@@ -28,7 +28,7 @@ export const AUTOFILL_SOURCE = {
   portfolio_url: 'profile',
   github_url: 'profile',
   resume_upload: 'resume',
-  // Detected, and deliberately not filled. See this module's header and `PROGRESS.md`.
+  // Detected, and deliberately not filled. See this module's header.
   cover_letter_upload: 'unsupported',
   cover_letter_text: 'unsupported',
   question: 'question',

@@ -1,12 +1,10 @@
 import type { DetectedField } from '@djobi/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { carryEnrichment, enrichWithApiOracle } from './apiDetectors';
 
 /**
- * Every test drives the one exported function with a stubbed `fetch`. The per-platform URL parsers
- * and merge helpers used to be exported purely so tests could reach them; asserting on the endpoint
- * a URL produces and the fields a response yields covers the same ground through the interface the
- * background actually calls.
+ * Every test drives the one exported function with a stubbed `fetch`, asserting on the endpoint a
+ * URL produces and the fields a response yields.
  */
 
 function field(overrides: Partial<DetectedField>): DetectedField {
@@ -57,6 +55,20 @@ describe('enrichWithApiOracle', () => {
       ],
     };
 
+    it('gives up on a schema request that never answers', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+      const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+        init?.signal?.throwIfAborted();
+        return new Response('{}');
+      });
+      const fields = [question('Are you authorized to work in the US?')];
+
+      await expect(
+        enrichWithApiOracle('https://boards.greenhouse.io/acme/jobs/1', fields, fetchImpl),
+      ).resolves.toEqual(fields);
+      expect(timeout).toHaveBeenCalledWith(10_000);
+    });
+
     it('fetches the questions-enabled Job Board API for a posting URL', async () => {
       const fetchImpl = stubFetch(response);
 
@@ -68,6 +80,7 @@ describe('enrichWithApiOracle', () => {
 
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://boards-api.greenhouse.io/v1/boards/greenhouse/jobs/8080711?questions=true',
+        expect.anything(),
       );
     });
 
@@ -78,6 +91,7 @@ describe('enrichWithApiOracle', () => {
 
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://boards-api.greenhouse.io/v1/boards/acme/jobs/12345?questions=true',
+        expect.anything(),
       );
     });
 
@@ -171,6 +185,23 @@ describe('enrichWithApiOracle', () => {
       expect(result[0]).toEqual(fields[0]);
     });
 
+    it('matches a question so long that the page scan cut it short', async () => {
+      const long = `I certify that ${'every answer given here is true and '.repeat(12)}complete.`;
+      const cut = question(long.slice(0, 300));
+      const questions = [{ label: long, required: true, fields: [] }];
+      const url = 'https://boards.greenhouse.io/acme/jobs/1';
+
+      const [matched] = await enrichWithApiOracle(url, [cut], stubFetch({ questions }));
+      expect(matched).toEqual({ ...cut, required: true });
+
+      // Two that start the same could each be it.
+      const twins = [...questions, { ...questions[0]!, label: `${long} Twice.` }];
+      expect(await enrichWithApiOracle(url, [cut], stubFetch({ questions: twins }))).toEqual([cut]);
+      // A short label is only ever matched whole.
+      const short = question('I certify');
+      expect(await enrichWithApiOracle(url, [short], stubFetch({ questions }))).toEqual([short]);
+    });
+
     it('leaves options alone when the matching question lists no choices', async () => {
       const fields = [question('Why do you want to work here?')];
       const noChoices = {
@@ -187,25 +218,6 @@ describe('enrichWithApiOracle', () => {
     });
   });
 
-  describe('Ashby', () => {
-    // These used to assert that an Ashby posting URL produced
-    // `POST https://api.ashbyhq.com/posting-api/job-posting/{id}`, and that a response shaped like
-    // `applicationFormDefinition` enriched a field. Both passed for the whole life of the oracle,
-    // which never enriched anything: the endpoint returns 401, and no public Ashby path serves that
-    // response shape. Green tests over a dead adapter — so they went with it.
-    it('recognizes no Ashby URL, because no Ashby oracle exists to be fooled into a 401', async () => {
-      const fetchImpl = stubFetch({});
-
-      await enrichWithApiOracle(
-        'https://jobs.ashbyhq.com/acme/9f8b1c2d-0000-1111-2222-333344445555',
-        [],
-        fetchImpl,
-      );
-
-      expect(fetchImpl).not.toHaveBeenCalled();
-    });
-  });
-
   describe('SmartRecruiters', () => {
     it('fetches the configuration endpoint for a posting id in the last path segment', async () => {
       const fetchImpl = stubFetch({ questions: [] });
@@ -218,6 +230,7 @@ describe('enrichWithApiOracle', () => {
 
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://api.smartrecruiters.com/v1/postings/743999812345678/configuration',
+        expect.anything(),
       );
     });
 
@@ -290,6 +303,7 @@ describe('enrichWithApiOracle', () => {
 
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://acme.workable.com/spi/v3/jobs/ABC123/application_form',
+        expect.anything(),
       );
     });
 
@@ -310,6 +324,7 @@ describe('enrichWithApiOracle', () => {
 
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://a.workable.com.b.workable.com/spi/v3/jobs/ABC123/application_form',
+        expect.anything(),
       );
     });
 
@@ -549,5 +564,108 @@ describe('carryEnrichment', () => {
     const scanned = [question('  work authorization  ', { id: 'q9' })];
 
     expect(carryEnrichment(scanned, analyzed)[0]!.options).toHaveLength(1);
+  });
+});
+
+/** A form re-reports on every change to it; its posting's schema is asked for once. */
+describe('remembering a schema', () => {
+  const url = (id: number) => `https://boards.greenhouse.io/acme/jobs/${id}`;
+  const LABEL = 'Are you authorized to work in the US?';
+  const body = { questions: [{ label: LABEL, required: true, fields: [] }] };
+  const respond = (status = 200, payload: unknown = body) =>
+    vi.fn(async () => new Response(JSON.stringify(payload), { status }));
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shares one request between reports that overlap', async () => {
+    const fetchImpl = respond();
+
+    await Promise.all([1, 2, 3].map(() => enrichWithApiOracle(url(1), [], fetchImpl)));
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('still enriches fields that appeared after the schema was loaded', async () => {
+    const fetchImpl = respond();
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+
+    const [enriched] = await enrichWithApiOracle(url(1), [question(LABEL)], fetchImpl);
+
+    expect(enriched!.required).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks separately for each posting', async () => {
+    const fetchImpl = respond();
+
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    await enrichWithApiOracle(url(2), [], fetchImpl);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('remembers that a posting has no schema', async () => {
+    const fetchImpl = respond(404);
+    const fields = [question(LABEL)];
+
+    await enrichWithApiOracle(url(1), fields, fetchImpl);
+    await expect(enrichWithApiOracle(url(1), fields, fetchImpl)).resolves.toEqual(fields);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([408, 429, 500, 503])('asks again after a %i, which may not last', async (status) => {
+    const fetchImpl = respond();
+    fetchImpl.mockResolvedValueOnce(new Response('', { status }));
+    const fields = [question(LABEL)];
+
+    await expect(enrichWithApiOracle(url(1), fields, fetchImpl)).resolves.toEqual(fields);
+    const [enriched] = await enrichWithApiOracle(url(1), fields, fetchImpl);
+
+    expect(enriched!.required).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again after a request that threw or answered with something unreadable', async () => {
+    const fetchImpl = respond();
+    fetchImpl.mockRejectedValueOnce(new Error('offline'));
+    fetchImpl.mockResolvedValueOnce(new Response('<html>'));
+
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks again once what it remembers is ten minutes old', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fetchImpl = respond();
+
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    vi.advanceTimersByTime(10 * 60_000 - 1);
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets the oldest posting past twenty, and only that one', async () => {
+    const fetchImpl = respond();
+    for (let id = 1; id <= 21; id++) await enrichWithApiOracle(url(id), [], fetchImpl);
+
+    await enrichWithApiOracle(url(2), [], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(21);
+
+    await enrichWithApiOracle(url(1), [], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledTimes(22);
   });
 });

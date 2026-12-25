@@ -16,7 +16,6 @@ import {
   useProfileWorkflow,
   type BulletListClassNames,
   type CheckboxFieldRenderer,
-  type CredentialItem,
   type FieldChrome,
   type FieldRenderer,
   type ListSectionChrome,
@@ -148,9 +147,7 @@ export function App({ client }: { client: BackendClient }) {
         kind: saveResult.kind === 'saved' ? 'saved' : 'error',
         message: profileOutcomeMessage(saveResult),
       }
-    : loadError !== null
-      ? { kind: 'error', message: `Failed to load profile: ${userMessage(loadError)}` }
-      : null;
+    : null;
   const extraction = uploadResult
     ? {
         kind: uploadResult.kind === 'parsed' ? 'notice' : 'error',
@@ -172,6 +169,18 @@ export function App({ client }: { client: BackendClient }) {
 
   if (unauthorized) {
     return <Login onSignIn={handleSignIn} />;
+  }
+
+  // No form after a failed load: an empty one here could be saved over the stored Profile.
+  if (loadError !== null) {
+    return (
+      <main className="page page-loading">
+        <p role="alert">Couldn’t load your profile. {userMessage(loadError)}</p>
+        <button type="button" className="btn-secondary" onClick={workflow.reload}>
+          Try again
+        </button>
+      </main>
+    );
   }
 
   if (!profile) {

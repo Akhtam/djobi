@@ -28,7 +28,7 @@ export interface RunViewSnapshot {
   pending: PipelineStatus | null;
   /** A command this panel sent that never reached the background, or whose claim was refused. */
   dispatch: {
-    status: 'analyze-error' | 'fill-error' | 'save-error';
+    status: (typeof STEP_STATUS)[RunStep]['failed'];
     failure: PipelineFailure;
   } | null;
 }

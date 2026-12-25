@@ -14,6 +14,7 @@ import {
   NoteSchema,
   ProfileSchema,
   QuestionAnswerSchema,
+  ResumeProfileSchema,
   ResumeWorkExperienceSchema,
   TailoredResumeSchema,
 } from './schemas.js';
@@ -31,7 +32,6 @@ export const BackendErrorBodySchema: z.ZodObject<
   error: z.string(),
   code: BackendErrorCodeSchema.optional(),
 });
-/** Inferred type of {@link BackendErrorBodySchema}. */
 export type BackendErrorBody = z.infer<typeof BackendErrorBodySchema>;
 
 /**
@@ -45,7 +45,6 @@ export const SignInRequestSchema: z.ZodObject<
   email: z.email(),
   password: z.string().min(1),
 });
-/** Inferred type of {@link SignInRequestSchema}. */
 export type SignInRequest = z.infer<typeof SignInRequestSchema>;
 
 /**
@@ -58,14 +57,12 @@ export const SignInResultSchema: z.ZodObject<
 > = z.object({
   user: z.object({ id: z.string(), email: z.string() }),
 });
-/** Inferred type of {@link SignInResultSchema}. */
 export type SignInResult = z.infer<typeof SignInResultSchema>;
 
 /** The fields of Better Auth's `POST /api/auth/sign-out` response this app actually reads. */
 export const SignOutResultSchema: z.ZodObject<{ success: z.ZodBoolean }, z.core.$strip> = z.object({
   success: z.boolean(),
 });
-/** Inferred type of {@link SignOutResultSchema}. */
 export type SignOutResult = z.infer<typeof SignOutResultSchema>;
 
 /**
@@ -80,14 +77,12 @@ export const SignUpRequestSchema: z.ZodObject<
   password: z.string().min(8),
   name: z.string().min(1),
 });
-/** Inferred type of {@link SignUpRequestSchema}. */
 export type SignUpRequest = z.infer<typeof SignUpRequestSchema>;
 
 /** The fields of Better Auth's sign-up response this app reads — see {@link SignInResultSchema}. */
 export const SignUpResultSchema: typeof SignInResultSchema = z.object({
   user: z.object({ id: z.string(), email: z.string() }),
 });
-/** Inferred type of {@link SignUpResultSchema}. */
 export type SignUpResult = z.infer<typeof SignUpResultSchema>;
 
 /** A question as detected on the page, before it's known who will answer it. */
@@ -100,7 +95,6 @@ export const PendingQuestionSchema: z.ZodObject<
   /** Valid choices for a select/combobox/radiogroup/checkboxgroup question, if any. */
   options: z.array(z.string()).optional(),
 });
-/** Inferred type of {@link PendingQuestionSchema}. */
 export type PendingQuestion = z.infer<typeof PendingQuestionSchema>;
 
 /**
@@ -119,7 +113,6 @@ export const QuestionForModelSchema: z.ZodObject<
 > = PendingQuestionSchema.extend({
   knownAnswer: z.string().optional(),
 });
-/** Inferred type of {@link QuestionForModelSchema}. */
 export type QuestionForModel = z.infer<typeof QuestionForModelSchema>;
 
 /** Body of `POST /extract-job`. */
@@ -128,76 +121,57 @@ export const ExtractJobRequestSchema: z.ZodObject<{ jobDescription: z.ZodString 
     /** The candidate-reviewed posting text — the Analysis Step's only posting input. */
     jobDescription: z.string().min(1),
   });
-/** Inferred type of {@link ExtractJobRequestSchema}. */
 export type ExtractJobRequest = z.infer<typeof ExtractJobRequestSchema>;
 
-/** Profile fields that can affect tailored resume content. */
+/**
+ * Profile fields that can affect tailored resume content. The sections besides work and skills are
+ * read for evidence only; `tailorResume` never rewrites them.
+ */
 export const TailorResumeProfileSchema: z.ZodObject<
-  {
-    workExperience: z.ZodArray<
-      z.ZodObject<
-        {
-          company: z.ZodString;
-          title: z.ZodString;
-          startDate: z.ZodString;
-          endDate: z.ZodNullable<z.ZodString>;
-          bullets: z.ZodArray<z.ZodString>;
-          maxBullets: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-          starredIndices: z.ZodDefault<z.ZodArray<z.ZodNumber>>;
-          suppressIfEmpty: z.ZodDefault<z.ZodBoolean>;
-        },
-        z.core.$strip
-      >
-    >;
-    maxBulletsPerRole: z.ZodDefault<z.ZodNumber>;
-    skills: z.ZodArray<z.ZodString>;
-  },
+  Pick<
+    typeof ProfileSchema.shape,
+    | 'workExperience'
+    | 'maxBulletsPerRole'
+    | 'skills'
+    | 'summary'
+    | 'projects'
+    | 'certifications'
+    | 'awards'
+    | 'education'
+  >,
   z.core.$strip
 > = ProfileSchema.pick({
   workExperience: true,
   maxBulletsPerRole: true,
   skills: true,
+  summary: true,
+  projects: true,
+  certifications: true,
+  awards: true,
+  education: true,
 });
 export type TailorResumeProfile = z.infer<typeof TailorResumeProfileSchema>;
 
 /** Profile fields used to ground drafted Question Answers. */
 export const AnswerQuestionsProfileSchema: z.ZodObject<
-  {
-    education: z.ZodArray<
-      z.ZodObject<
-        {
-          school: z.ZodString;
-          degree: z.ZodString;
-          field: z.ZodNullable<z.ZodString>;
-          graduationYear: z.ZodNullable<z.ZodString>;
-        },
-        z.core.$strip
-      >
-    >;
-    skills: z.ZodArray<z.ZodString>;
-    stories: z.ZodArray<
-      z.ZodObject<
-        {
-          id: z.ZodString;
-          title: z.ZodString;
-          tags: z.ZodArray<z.ZodString>;
-          situation: z.ZodString;
-          task: z.ZodString;
-          action: z.ZodString;
-          result: z.ZodString;
-        },
-        z.core.$strip
-      >
-    >;
-    customAnswers: z.ZodDefault<
-      z.ZodArray<z.ZodObject<{ question: z.ZodString; answer: z.ZodString }, z.core.$strip>>
-    >;
-    workExperience: z.ZodArray<typeof ResumeWorkExperienceSchema>;
-  },
+  Pick<
+    typeof ProfileSchema.shape,
+    | 'summary'
+    | 'education'
+    | 'projects'
+    | 'certifications'
+    | 'awards'
+    | 'skills'
+    | 'stories'
+    | 'customAnswers'
+  > & { workExperience: z.ZodArray<typeof ResumeWorkExperienceSchema> },
   z.core.$strip
 > = ProfileSchema.pick({
-  workExperience: true,
+  summary: true,
   education: true,
+  projects: true,
+  certifications: true,
+  awards: true,
   skills: true,
   stories: true,
   // Prepared answers not matched to a form question, as grounding in the candidate's own words.
@@ -206,150 +180,45 @@ export const AnswerQuestionsProfileSchema: z.ZodObject<
 }).extend({ workExperience: z.array(ResumeWorkExperienceSchema) });
 export type AnswerQuestionsProfile = z.infer<typeof AnswerQuestionsProfileSchema>;
 
-/**
- * Profile fields `POST /analyze` sends: the union of {@link TailorResumeProfileSchema} and
- * {@link AnswerQuestionsProfileSchema}, so nothing neither operation uses crosses the wire. Each
- * operation re-parses to its own projection before prompting, so fields one needs (e.g. bullet
- * selection controls) never reach the other's model call.
- */
-export const AnalyzeApplicationProfileSchema: z.ZodObject<
-  {
-    workExperience: z.ZodArray<
-      z.ZodObject<
-        {
-          company: z.ZodString;
-          title: z.ZodString;
-          startDate: z.ZodString;
-          endDate: z.ZodNullable<z.ZodString>;
-          bullets: z.ZodArray<z.ZodString>;
-          maxBullets: z.ZodDefault<z.ZodNullable<z.ZodNumber>>;
-          starredIndices: z.ZodDefault<z.ZodArray<z.ZodNumber>>;
-          suppressIfEmpty: z.ZodDefault<z.ZodBoolean>;
-        },
-        z.core.$strip
-      >
-    >;
-    maxBulletsPerRole: z.ZodDefault<z.ZodNumber>;
-    education: z.ZodArray<
-      z.ZodObject<
-        {
-          school: z.ZodString;
-          degree: z.ZodString;
-          field: z.ZodNullable<z.ZodString>;
-          graduationYear: z.ZodNullable<z.ZodString>;
-        },
-        z.core.$strip
-      >
-    >;
-    skills: z.ZodArray<z.ZodString>;
-    stories: z.ZodArray<
-      z.ZodObject<
-        {
-          id: z.ZodString;
-          title: z.ZodString;
-          tags: z.ZodArray<z.ZodString>;
-          situation: z.ZodString;
-          task: z.ZodString;
-          action: z.ZodString;
-          result: z.ZodString;
-        },
-        z.core.$strip
-      >
-    >;
-    customAnswers: z.ZodDefault<
-      z.ZodArray<z.ZodObject<{ question: z.ZodString; answer: z.ZodString }, z.core.$strip>>
-    >;
-  },
+/** Body of `POST /tailor-resume`. Responds with a `TailoredResume`. */
+export const TailorResumeRequestSchema: z.ZodObject<
+  { jobInfo: typeof JobInfoSchema; profile: typeof TailorResumeProfileSchema },
   z.core.$strip
-> = ProfileSchema.pick({
-  workExperience: true,
-  education: true,
-  maxBulletsPerRole: true,
-  skills: true,
-  stories: true,
-  customAnswers: true,
+> = z.object({
+  jobInfo: JobInfoSchema,
+  profile: TailorResumeProfileSchema,
 });
-export type AnalyzeApplicationProfile = z.infer<typeof AnalyzeApplicationProfileSchema>;
+export type TailorResumeRequest = z.infer<typeof TailorResumeRequestSchema>;
 
 /**
- * Body of `POST /analyze`: the whole Analysis Step (extract Job Info, then tailor and answer in
- * parallel) in one round trip. `/extract-job` stays for the Log tab and dashboard; `/tailor-resume`
- * and `/answer-questions` remain only for older extension builds.
- *
- * `questions` is the extension's already-filtered, model-worthy subset.
+ * Body of `POST /answer-questions`. `questions` is the extension's already-split subset (see
+ * `preparedAnswers.ts`): Profile-answered and candidate-only questions are never sent.
  */
-export const AnalyzeApplicationRequestSchema: z.ZodObject<
+export const AnswerQuestionsRequestSchema: z.ZodObject<
   {
-    jobDescription: z.ZodString;
-    profile: typeof AnalyzeApplicationProfileSchema;
+    jobInfo: typeof JobInfoSchema;
+    profile: typeof AnswerQuestionsProfileSchema;
     questions: z.ZodArray<typeof QuestionForModelSchema>;
   },
   z.core.$strip
 > = z.object({
-  jobDescription: ExtractJobRequestSchema.shape.jobDescription,
-  profile: AnalyzeApplicationProfileSchema,
+  jobInfo: JobInfoSchema,
+  profile: AnswerQuestionsProfileSchema,
   questions: z.array(QuestionForModelSchema),
 });
-/** Inferred type of {@link AnalyzeApplicationRequestSchema}. */
-export type AnalyzeApplicationRequest = z.infer<typeof AnalyzeApplicationRequestSchema>;
+export type AnswerQuestionsRequest = z.infer<typeof AnswerQuestionsRequestSchema>;
 
-/** Response of `POST /analyze`. */
-export const AnalyzeApplicationResponseSchema: z.ZodObject<
-  {
-    jobInfo: typeof JobInfoSchema;
-    tailoredResume: typeof TailoredResumeSchema;
-    answers: z.ZodArray<typeof QuestionAnswerSchema>;
-  },
+/** Response of `POST /answer-questions`: answers in question order; an undraftable one is left out. */
+export const AnswerQuestionsResponseSchema: z.ZodObject<
+  { answers: z.ZodArray<typeof QuestionAnswerSchema> },
   z.core.$strip
 > = z.object({
-  jobInfo: JobInfoSchema,
-  tailoredResume: TailoredResumeSchema,
-  /** In input-question order, the same output contract `answerQuestions` makes on its own route. */
   answers: z.array(QuestionAnswerSchema),
 });
-/** Inferred type of {@link AnalyzeApplicationResponseSchema}. */
-export type AnalyzeApplicationResponse = z.infer<typeof AnalyzeApplicationResponseSchema>;
+export type AnswerQuestionsResponse = z.infer<typeof AnswerQuestionsResponseSchema>;
 
-/** Profile fields and preferences used to render a PDF. */
-export const RenderResumePdfProfileSchema: z.ZodObject<
-  {
-    fullName: z.ZodString;
-    email: z.ZodString;
-    phone: z.ZodNullable<z.ZodString>;
-    location: z.ZodNullable<z.ZodString>;
-    links: z.ZodObject<
-      {
-        linkedin: z.ZodNullable<z.ZodString>;
-        portfolio: z.ZodNullable<z.ZodString>;
-        github: z.ZodNullable<z.ZodString>;
-      },
-      z.core.$strip
-    >;
-    resumePageSize: z.ZodDefault<z.ZodEnum<{ A4: 'A4'; LETTER: 'LETTER' }>>;
-    showRolePrefix: z.ZodDefault<z.ZodBoolean>;
-    education: z.ZodArray<
-      z.ZodObject<
-        {
-          school: z.ZodString;
-          degree: z.ZodString;
-          field: z.ZodNullable<z.ZodString>;
-          graduationYear: z.ZodNullable<z.ZodString>;
-        },
-        z.core.$strip
-      >
-    >;
-  },
-  z.core.$strip
-> = ProfileSchema.pick({
-  fullName: true,
-  email: true,
-  phone: true,
-  location: true,
-  links: true,
-  education: true,
-  resumePageSize: true,
-  showRolePrefix: true,
-});
+/** Profile fields and preferences used to render a PDF — see {@link ResumeProfileSchema}. */
+export const RenderResumePdfProfileSchema: typeof ResumeProfileSchema = ResumeProfileSchema;
 export type RenderResumePdfProfile = z.infer<typeof RenderResumePdfProfileSchema>;
 
 /** Body of `POST /render-resume-pdf`. Responds with PDF bytes, not JSON. */
@@ -360,7 +229,6 @@ export const RenderResumePdfRequestSchema: z.ZodObject<
   profile: RenderResumePdfProfileSchema,
   tailoredResume: TailoredResumeSchema,
 });
-/** Inferred type of {@link RenderResumePdfRequestSchema}. */
 export type RenderResumePdfRequest = z.infer<typeof RenderResumePdfRequestSchema>;
 
 /**
@@ -368,12 +236,16 @@ export type RenderResumePdfRequest = z.infer<typeof RenderResumePdfRequestSchema
  * an `ApplicationSnapshot`, which excludes stage and notes so re-saves can't overwrite tracking.
  */
 export const UpdateApplicationStageRequestSchema: z.ZodObject<
-  { stage: typeof ApplicationStageSchema },
+  { stage: typeof ApplicationStageSchema; from: z.ZodOptional<typeof ApplicationStageSchema> },
   z.core.$strip
 > = z.object({
   stage: ApplicationStageSchema,
+  /**
+   * Move only if the Application is still in this Stage; otherwise nothing changes and the response
+   * carries the Stage it is in. For the extension, which must not undo a move made by hand.
+   */
+  from: ApplicationStageSchema.optional(),
 });
-/** Inferred type of {@link UpdateApplicationStageRequestSchema}. */
 export type UpdateApplicationStageRequest = z.infer<typeof UpdateApplicationStageRequestSchema>;
 
 /** Small acknowledgement returned by compact create and snapshot-update responses. */
@@ -392,6 +264,7 @@ export const DuplicateApplicationLatestSchema: z.ZodObject<
     roleTitle: z.ZodString;
     stage: typeof ApplicationStageSchema;
     createdAt: z.ZodString;
+    appliedAt: z.ZodNullable<z.ZodString>;
   },
   z.core.$strip
 > = z.object({
@@ -400,6 +273,7 @@ export const DuplicateApplicationLatestSchema: z.ZodObject<
   roleTitle: z.string(),
   stage: ApplicationStageSchema,
   createdAt: z.string(),
+  appliedAt: z.string().nullable(),
 });
 export type DuplicateApplicationLatest = z.infer<typeof DuplicateApplicationLatestSchema>;
 
@@ -444,7 +318,6 @@ export type UpdateApplicationStageResult = z.infer<typeof UpdateApplicationStage
  * choose its own history.
  */
 export const AddApplicationNoteRequestSchema: typeof NewNoteSchema = NewNoteSchema;
-/** Inferred type of {@link AddApplicationNoteRequestSchema}. */
 export type AddApplicationNoteRequest = z.infer<typeof AddApplicationNoteRequestSchema>;
 
 /** Authoritative Note generated by a compact `POST /applications/:id/notes` response. */
@@ -475,7 +348,6 @@ export type DeleteApplicationResult = z.infer<typeof DeleteApplicationResultSche
 
 /** Body of `POST /profile`: the whole Profile, which the route stores. */
 export const SaveProfileRequestSchema: typeof ProfileSchema = ProfileSchema;
-/** Inferred type of {@link SaveProfileRequestSchema}. */
 export type SaveProfileRequest = z.infer<typeof SaveProfileRequestSchema>;
 
 /**
@@ -483,7 +355,6 @@ export type SaveProfileRequest = z.infer<typeof SaveProfileRequestSchema>;
  * request is a multipart upload, so it has no zod schema; the route checks field, size and type.
  */
 export const ExtractResumeResponseSchema: typeof ExtractedProfileSchema = ExtractedProfileSchema;
-/** Inferred type of {@link ExtractResumeResponseSchema}. */
 export type ExtractResumeResponse = z.infer<typeof ExtractResumeResponseSchema>;
 
 /**
@@ -497,7 +368,6 @@ export const ChatMessageSchema: z.ZodObject<
   role: z.enum(['user', 'assistant']),
   content: z.string().min(1),
 });
-/** Inferred type of {@link ChatMessageSchema}. */
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
 /** Profile fields grounding an answer chat — the same as drafted answers. */
@@ -544,7 +414,6 @@ export const AnswerChatRequestSchema: z.ZodObject<
     });
   }),
 });
-/** Inferred type of {@link AnswerChatRequestSchema}. */
 export type AnswerChatRequest = z.infer<typeof AnswerChatRequestSchema>;
 
 /**
@@ -558,5 +427,4 @@ export const AnswerChatResponseSchema: z.ZodObject<
   reply: z.string(),
   revisedAnswer: z.string().optional(),
 });
-/** Inferred type of {@link AnswerChatResponseSchema}. */
 export type AnswerChatResponse = z.infer<typeof AnswerChatResponseSchema>;

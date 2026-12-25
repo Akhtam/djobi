@@ -219,6 +219,8 @@ describe('failures', () => {
     renderDashboard({
       client: {
         listApplications: () => Promise.reject(new Error('backend is not running')),
+        getPostingText: () => Promise.reject(new Error('unused')),
+        getSentResume: () => Promise.reject(new Error('unused')),
         extractJob: () => Promise.reject(new Error('unused')),
         createApplication: () => Promise.reject(new Error('unused')),
         findApplicationDuplicates: () => Promise.reject(new Error('unused')),

@@ -4,6 +4,8 @@
  * selectors can't affect it.
  */
 
+import type { SavedState } from '../lib/messages';
+
 /**
  * How long the toast stays up. Long enough to read a company and a role, short enough to ignore.
  */
@@ -31,10 +33,16 @@ const STYLES = `
   .job { margin-top: 4px; color: #b9d8c9; font-weight: 400; }
 `;
 
-/** Shows "Saved to djobi" for `company` / `roleTitle`, replacing any toast already up. */
+const TITLE: Record<SavedState, string> = {
+  applied: 'Recorded in djobi as applied',
+  // Submit was pressed; whether the site took it is not known yet, so this must not say it did.
+  unconfirmed: 'Saved in djobi. Marked as applied once the site confirms it.',
+};
+
+/** Shows what djobi recorded for `company` / `roleTitle`, replacing any toast already up. */
 export function showSavedToast(
   doc: Document,
-  { company, roleTitle }: { company: string; roleTitle: string },
+  { company, roleTitle, state }: { company: string; roleTitle: string; state: SavedState },
 ): void {
   if (!doc.body) return;
 
@@ -54,9 +62,9 @@ export function showSavedToast(
   title.className = 'title';
   const check = doc.createElement('span');
   check.className = 'check';
-  check.textContent = '✓';
+  check.textContent = state === 'applied' ? '✓' : '…';
   const label = doc.createElement('span');
-  label.textContent = 'Application saved to djobi';
+  label.textContent = TITLE[state];
   title.append(check, label);
 
   const job = doc.createElement('div');

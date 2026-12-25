@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
-  type Application,
+  type ApplicationListItem,
   type CoverageVerdict,
   type KeywordCategory,
   type Profile,
@@ -102,7 +102,7 @@ export function Analytics({
   getProfile,
   onUnauthorized,
 }: {
-  applications: Application[];
+  applications: ApplicationListItem[];
   range: Range;
   stage: StageFilter | null;
   onFiltersChange: (range: Range, stage: StageFilter | null) => void;
@@ -195,7 +195,7 @@ export function Analytics({
       <div className="analytics-controls">
         <div className="analytics-control-group">
           <span className="analytics-control-label">Stage</span>
-          {/* `list-stage-filters` is `ApplicationsList`'s own class for this exact six-pill row —
+          {/* `list-stage-filters` is `ApplicationsList`'s own class for this exact pill row —
               reused rather than reinvented so the pills wrap onto a grid of equal columns on a
               normal screen and only fall back to a horizontally scrollable strip on a genuinely
               narrow one, instead of scrolling unconditionally at every width. */}
@@ -481,9 +481,9 @@ export function Analytics({
                   <strong className="analytics-summary__metric analytics-summary__metric--copy">
                     No response rate yet
                   </strong>
-                  {/* Not the rate meter's green: nothing here is "good" yet, only "closer to
-                      reportable" — a neutral fill keeps that distinct from the real rate below,
-                      and replaces the empty placeholder that used to sit here looking unfinished. */}
+                  {/*
+                    Not the rate meter's green: nothing here is good yet, only closer to reportable.
+                  */}
                   <div
                     className="analytics-coverage-meter analytics-coverage-meter--neutral"
                     role="img"
@@ -566,9 +566,10 @@ export function Analytics({
       ) : null}
 
       {/*
-        Five states this page must keep distinct — see `PROGRESS.md`. The range/stage controls
-        above stay visible and enabled through every one of them: never hide the control that would
-        fix the emptiness.
+        Five states stay distinct: no applications at all, none in the selected range or stage, none
+        with keywords, no Profile saved, and the Profile unreachable. The last two are notices
+        beside a working table. The range and stage controls stay enabled throughout: never hide the
+        control that would fix the emptiness.
       */}
       {applications.length === 0 ? (
         <p className="empty-state">

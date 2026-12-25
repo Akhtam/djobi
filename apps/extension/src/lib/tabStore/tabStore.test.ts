@@ -1,9 +1,20 @@
-import type { JobInfo, TailoredResume } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChrome } from '../fakeChrome';
-import { enrichDetectedFields, getDetectedPage, reportDetectedPage } from './detectedPage';
+import {
+  approveFormOrigin,
+  enrichDetectedFields,
+  getBlockedFormOrigin,
+  getDetectedFrame,
+  getDetectedPage,
+  reportDetectedPage,
+} from './detectedPage';
 import { getJobContext, setJobContext } from './jobContext';
-import { clearTabState, registerTabStateCleanup } from './lifecycle';
+import {
+  clearTabState,
+  handleDocumentReplaced,
+  handleTabNavigation,
+  registerTabStateCleanup,
+} from './lifecycle';
 import { asAnalyzedRun } from '../run';
 import {
   applyPanelEdit,
@@ -20,6 +31,10 @@ import { pipelineRunFixture } from '../testFixtures';
 
 const run = pipelineRunFixture();
 
+const PAGE = 'https://careers.acme.com/jobs/1';
+const ATS_FRAME = 'https://job-boards.greenhouse.io/embed/job_app?for=acme';
+const OTHER_SITE = 'https://ads.example.net';
+
 function textField(id: string) {
   return {
     id,
@@ -34,8 +49,12 @@ function textField(id: string) {
 
 /** The shared in-memory `chrome.storage.session`, plus the `chrome.tabs.onRemoved` cleanup hooks into. */
 function stubChrome() {
-  const { closeTab, navigate } = fakeChrome();
-  return { fireTabRemoved: closeTab, fireTabUpdated: navigate };
+  const { closeTab, navigate, replaceDocument } = fakeChrome();
+  return {
+    fireTabRemoved: closeTab,
+    fireTabUpdated: navigate,
+    fireDocumentReplaced: replaceDocument,
+  };
 }
 
 describe('tabStore', () => {
@@ -63,9 +82,13 @@ describe('tabStore', () => {
 
       // Host page (main frame) sees one stray input; the embedded ATS iframe holds the real form.
       await reportDetectedPage(1, 0, { fields: [textField('stray')] });
-      await reportDetectedPage(1, 4, {
-        fields: [textField('first_name'), textField('email'), textField('phone')],
-      });
+      await reportDetectedPage(
+        1,
+        4,
+        { fields: [textField('first_name'), textField('email'), textField('phone')] },
+        PAGE,
+        ATS_FRAME,
+      );
 
       // The iframe's three fields beat the host page's one stray input.
       expect((await getDetectedPage(1))?.fields).toHaveLength(3);
@@ -74,12 +97,59 @@ describe('tabStore', () => {
     it('keeps frames independent, so a later report from one frame does not erase another', async () => {
       stubChrome();
 
-      await reportDetectedPage(1, 4, {
-        fields: [textField('a'), textField('b')],
-      });
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, PAGE, ATS_FRAME);
       await reportDetectedPage(1, 0, { fields: [] });
 
       expect((await getDetectedPage(1))?.fields).toHaveLength(2);
+    });
+
+    describe('a form embedded from an unrelated site', () => {
+      const larger = { fields: [textField('a'), textField('b'), textField('c')] };
+      const reportForeignForm = () =>
+        reportDetectedPage(1, 5, larger, PAGE, `${OTHER_SITE}/form?x=1`);
+
+      it("never beats the page's own form, however many fields it has", async () => {
+        stubChrome();
+        await reportDetectedPage(1, 0, { fields: [textField('email')] }, PAGE, PAGE);
+        await reportForeignForm();
+
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 0 });
+        expect(await getBlockedFormOrigin(1)).toBeNull();
+      });
+
+      it('is offered for approval when it is the only form, and used only once approved', async () => {
+        stubChrome();
+        await reportForeignForm();
+        expect(await getDetectedFrame(1)).toBeNull();
+        expect(await getBlockedFormOrigin(1)).toBe(OTHER_SITE);
+
+        await approveFormOrigin(1, OTHER_SITE);
+
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 5 });
+        expect(await getBlockedFormOrigin(1)).toBeNull();
+      });
+
+      it('cannot be approved under an origin the page does not hold', async () => {
+        stubChrome();
+        await reportForeignForm();
+
+        await approveFormOrigin(1, 'https://elsewhere.example.net');
+
+        expect(await getDetectedFrame(1)).toBeNull();
+      });
+
+      it('keeps its approval across routes of the same job, and loses it on another job', async () => {
+        stubChrome();
+        await reportForeignForm();
+        await approveFormOrigin(1, OTHER_SITE);
+
+        await handleTabNavigation(1, `${PAGE}#apply`);
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 5 });
+
+        await handleTabNavigation(1, 'https://careers.acme.com/jobs/2');
+        await reportDetectedPage(1, 5, larger, 'https://careers.acme.com/jobs/2', OTHER_SITE);
+        expect(await getDetectedFrame(1)).toBeNull();
+      });
     });
 
     it('applies an API-oracle enrichment to the frame it was fetched for', async () => {
@@ -244,9 +314,7 @@ describe('tabStore', () => {
       });
 
       it('leaves a recorded run alone when the edit reproduces what is already stored', async () => {
-        // A no-op resend — an undo, or a duplicate send — must not demote a `saved` run for no
-        // real change: the panel used to send `status: 'filled'` unconditionally on every edit,
-        // which did exactly that.
+        // A no-op resend (an undo, or a duplicate send) must not demote a `saved` run.
         stubChrome();
         await setPipelineRun(1, { ...run, status: 'saved' });
 
@@ -583,5 +651,122 @@ describe('tabStore', () => {
 
     fireTabUpdated(1, 'https://jobs.ashbyhq.com/acme/job-2');
     await vi.waitFor(async () => expect(await getJobContext(1)).toBeNull());
+  });
+
+  /**
+   * A route change moves the URL without replacing the page, and the content script has nothing new
+   * to say about a form that didn't change. Dropping it left Analyze with no questions.
+   */
+  describe('what survives a navigation', () => {
+    const JOB = 'https://boards.greenhouse.io/acme/jobs/1';
+    const OTHER_JOB = 'https://boards.greenhouse.io/acme/jobs/2';
+    const fieldIds = async (tabId = 1) => (await getDetectedPage(tabId))?.fields.map((f) => f.id);
+
+    it.each([`${JOB}#app`, `${JOB}?gh_src=ad`])(
+      'keeps the detected form when the same job moves to %s',
+      async (nextUrl) => {
+        stubChrome();
+        await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+
+        await handleTabNavigation(1, nextUrl);
+
+        expect(await fieldIds()).toEqual(['why']);
+      },
+    );
+
+    it('drops the form, run and draft together when the tab moves to a different job', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+      await setJobContext(1, JOB, 'Job one', 'scraped');
+      await setPipelineRun(1, { ...run, tabUrl: JOB });
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await getDetectedPage(1)).toBeNull();
+      expect(await getJobContext(1)).toBeNull();
+      expect(await getPipelineRun(1)).toBeNull();
+    });
+
+    it('keeps a form already reported for the new job when the URL event arrives after it', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('old'), textField('old-2')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('new')] }, OTHER_JOB, ATS_FRAME);
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await fieldIds()).toEqual(['new']);
+    });
+
+    it('drops a form whose page is unknown, as an entry from an older build is', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] });
+
+      await handleTabNavigation(1, `${JOB}#app`);
+
+      expect(await getDetectedPage(1)).toBeNull();
+    });
+
+    it('stores nothing for a tab djobi holds nothing about', async () => {
+      stubChrome();
+
+      await handleTabNavigation(77, 'https://news.example.com/');
+      await handleDocumentReplaced(77, 0);
+
+      expect(await chrome.storage.session.get(null)).toEqual({});
+    });
+
+    it('removes the record once nothing is left in it, rather than keeping an empty one', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('why')] }, JOB);
+
+      await handleTabNavigation(1, OTHER_JOB);
+
+      expect(await chrome.storage.session.get(null)).toEqual({});
+    });
+
+    it('drops every frame when the main document is replaced, keeping the run and draft', async () => {
+      const { fireDocumentReplaced } = stubChrome();
+      registerTabStateCleanup();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB, ATS_FRAME);
+      await setJobContext(1, JOB, 'Job one', 'scraped');
+      await setPipelineRun(1, { ...run, tabUrl: JOB });
+
+      fireDocumentReplaced(1);
+      await vi.waitFor(async () => expect(await getDetectedPage(1)).toBeNull());
+
+      expect(await getJobContext(1)).toMatchObject({ jobDescription: 'Job one' });
+      expect(await getPipelineRun(1)).toMatchObject({ runId: run.runId });
+    });
+
+    it('drops only the iframe that was replaced', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB, ATS_FRAME);
+
+      await handleDocumentReplaced(1, 4);
+
+      expect(await fieldIds()).toEqual(['host']);
+    });
+
+    it('leaves the form alone when a frame that never reported is replaced', async () => {
+      stubChrome();
+      await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
+
+      await handleDocumentReplaced(1, 9);
+
+      expect(await fieldIds()).toEqual(['host']);
+    });
+
+    it("never lets a dropped document's enrichment land on the one that replaced it", async () => {
+      stubChrome();
+      const stale = await reportDetectedPage(1, 0, { fields: [textField('old')] }, JOB);
+      await handleDocumentReplaced(1, 0);
+      await reportDetectedPage(1, 0, { fields: [textField('new')] }, JOB);
+
+      await enrichDetectedFields(1, 0, stale, [textField('old-enriched')]);
+
+      expect(await fieldIds()).toEqual(['new']);
+    });
   });
 });

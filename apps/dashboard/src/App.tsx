@@ -158,19 +158,11 @@ function DashboardApp({ client }: { client: DashboardClient }) {
     route.name === 'detail' ? applications.find((a) => a.id === route.id) : undefined;
 
   /*
-    Where the detail page's back link points, and what it calls that place. The browser's own Back
-    already returns to the filtered index route — that is what the push/replace split in
-    `useHashRoute` buys — but the in-page link has no history to read, so it needs the last index
-    URL handed to it. A ref rather than state: it only ever feeds the next render's href and must
-    not cause one of its own.
-
-    Written by whichever index route rendered last (Applications or Analytics), so a posting opened
-    from the Analytics requirements panel returns there with its range and stage intact rather than
-    being sent to the applications list by a hard-coded default.
-
-    Deep-linking straight into a detail page leaves it at its initial default, which is the right
-    answer there: there is no filtered index page to go back to.
-  */
+   * Where the detail page's back link points and what it calls that place: the last index route
+   * rendered (Applications or Analytics), filters included. The in-page link can't read browser
+   * history. A ref rather than state, because it must not cause a render of its own. The default is
+   * right for a deep link, which has no index page to return to.
+   */
   const backTarget = useRef({ href: '#/', label: 'Applications' });
   if (route.name === 'list') {
     backTarget.current = { href: listPath(route.filters, route.shown), label: 'Applications' };
@@ -190,16 +182,11 @@ function DashboardApp({ client }: { client: DashboardClient }) {
       <header className="page-header">
         <div className="page-header__inner">
           {/*
-            The same brand lockup on every route. On login and signup it returns to the public
-            landing page; once signed in it returns to the applications index. Going back to an
-            index route is otherwise the *page's* business, not the chrome's, so the back link lives
-            at the top of the detail view beside the record it belongs to — see `ApplicationDetail`.
+            The same lockup on every route: to the landing page from sign-in and sign-up, to the
+            applications list once signed in. The back link belongs to the detail view, not here.
 
-            The SVG rather than one of the PNGs: it stays crisp on a high-DPI display where a 26px
-            raster wouldn't, and it's 642 bytes. It is emitted as a file rather than inlined as a
-            data URI, because `index.html` references the same file for the favicon — so the two
-            share one emitted asset and one cache entry. Same mark as the extension's icon; the
-            PNGs beside it are byte-identical to `apps/extension/src/assets/icons/`.
+            An SVG file rather than an inlined data URI, so it shares one asset with the favicon in
+            `index.html`.
           */}
           <a
             className="brand"
@@ -290,7 +277,7 @@ function DashboardApp({ client }: { client: DashboardClient }) {
                     replaceRoute(listPath({ ...route.filters, sort }, route.shown))
                   }
                   onShowMore={(shown) => replaceRoute(listPath(route.filters, shown))}
-                  onStageChange={(id, stage) => void updateStage(id, stage)}
+                  onStageChange={updateStage}
                   onCreateApplication={createApplication}
                   onUnauthorized={handleUnauthorized}
                 />
@@ -311,6 +298,9 @@ function DashboardApp({ client }: { client: DashboardClient }) {
                   onAddNote={addNote}
                   onDeleteNote={(id, noteId) => void deleteNote(id, noteId)}
                   onDeleteApplication={(id) => void handleDeleteApplication(id)}
+                  getPostingText={client.getPostingText}
+                  getSentResume={client.getSentResume}
+                  onUnauthorized={handleUnauthorized}
                 />
               ) : (
                 <p className="empty-state">

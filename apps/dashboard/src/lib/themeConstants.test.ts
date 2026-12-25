@@ -1,9 +1,6 @@
 /**
- * `index.html` carries its own copy of `THEME_KEY`/`DEFAULT_THEME` as literals — not an import of
- * this module — because its pre-paint script has to run synchronously, inline, before any other
- * script: a `type="module"` import is deferred by spec and would let the page paint (in the wrong
- * theme) before the import resolves, reintroducing the exact flash the script exists to prevent.
- * This test is what keeps that hand-copied pair from drifting instead.
+ * `index.html` repeats `THEME_KEY` and `DEFAULT_THEME` as literals because its script must run
+ * before first paint, and a module import is deferred. This keeps the two copies equal.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

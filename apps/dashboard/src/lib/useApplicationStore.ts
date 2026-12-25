@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isUnauthorized, userMessage } from '@djobi/http-client';
 import {
   type Application,
+  type ApplicationListItem,
   type ApplicationStage,
   type NewApplicationRequest,
   type NewNote,
@@ -16,7 +17,7 @@ import {
 import type { DashboardClient } from './dashboardClient';
 
 export interface ApplicationStore {
-  applications: Application[];
+  applications: ApplicationListItem[];
   loading: boolean;
   /** A failure to *load*. Write failures surface through `writeError`, which is recoverable. */
   loadError: string | null;
@@ -66,16 +67,29 @@ interface Mutation<Result> {
   /** The field this mutation claims, when only one value can occupy it. Omit if it claims none. */
   slot?: string;
   /** The record as it should read immediately, before the server has answered. */
-  apply(application: Application): Application;
+  apply(application: ApplicationListItem): ApplicationListItem;
   write(): Promise<Result>;
   /** The record once the server has answered — for the fields this mutation owns, and no others. */
-  reconcile(application: Application, result: Result): Application;
-  /** Undoes `apply`, given the record as it was before it. Must not restore unrelated fields. */
-  rollback(application: Application, previous: Application): Application;
+  reconcile(application: ApplicationListItem, result: Result): ApplicationListItem;
+  /**
+   * Undoes `apply`, given the record to go back to: for a slotted mutation the last one the server
+   * confirmed, else as it was before. Must not restore unrelated fields.
+   */
+  rollback(application: ApplicationListItem, previous: ApplicationListItem): ApplicationListItem;
+}
+
+/**
+ * `application` moved to `stage`, its history included. The time is this browser's until the next
+ * load brings the server's.
+ */
+function inStage(application: ApplicationListItem, stage: ApplicationStage): ApplicationListItem {
+  if (application.stage === stage) return application;
+  const change = { stage, at: new Date().toISOString() };
+  return { ...application, stage, stageHistory: [...application.stageHistory, change] };
 }
 
 export function useApplicationStore(client: DashboardClient): ApplicationStore {
-  const [applications, setApplications] = useState<Application[]>([]);
+  const [applications, setApplications] = useState<ApplicationListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [writeError, setWriteError] = useState<string | null>(null);
@@ -86,6 +100,9 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
   // Per slot: the newest mutation's version and the write it queues behind.
   const slotVersions = useRef(new Map<string, number>());
   const slotWriteTails = useRef(new Map<string, Promise<void>>());
+  // Per slot: the record as the server last confirmed it. What was on screen before a mutation may
+  // itself be an unconfirmed guess, so it isn't safe to roll back to.
+  const slotConfirmed = useRef(new Map<string, ApplicationListItem>());
 
   useEffect(() => {
     let current = true;
@@ -95,6 +112,7 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
       .listApplications()
       .then((loaded) => {
         if (!current) return;
+        slotConfirmed.current.clear();
         setApplications(loaded);
         setLoadError(null);
       })
@@ -176,6 +194,7 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
       if (key !== null) {
         version = (slotVersions.current.get(key) ?? 0) + 1;
         slotVersions.current.set(key, version);
+        if (!slotConfirmed.current.has(key)) slotConfirmed.current.set(key, previous);
       }
       /** False once a later mutation has claimed the same slot — its answer is the current one. */
       const isCurrent = () => key === null || slotVersions.current.get(key) === version;
@@ -186,6 +205,11 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
 
       try {
         const result = await enqueue(key, write);
+        // Superseded or not: this is now what the server holds.
+        if (key !== null) {
+          const confirmed = slotConfirmed.current.get(key) ?? previous;
+          slotConfirmed.current.set(key, reconcile(confirmed, result));
+        }
         if (isCurrent()) {
           setApplications((current) =>
             current.map((a) => (a.id === id ? reconcile(a, result) : a)),
@@ -200,8 +224,9 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
             setApplications([]);
             setUnauthorized(true);
           } else {
+            const target = (key !== null && slotConfirmed.current.get(key)) || previous;
             setApplications((current) =>
-              current.map((a) => (a.id === id ? rollback(a, previous) : a)),
+              current.map((a) => (a.id === id ? rollback(a, target) : a)),
             );
             setWriteError(userMessage(err));
           }
@@ -217,12 +242,15 @@ export function useApplicationStore(client: DashboardClient): ApplicationStore {
       mutate({
         id,
         slot: 'stage',
-        apply: (a) => ({ ...a, stage }),
+        apply: (a) => inStage(a, stage),
         write: () => client.updateStage(id, stage),
-        reconcile: (a, result) => ({ ...a, stage: result.stage }),
+        reconcile: (a, result) => inStage(a, result.stage),
         // Only if this mutation's Stage is still the one showing. A newer click has already put its
         // own Stage there, and that one is not this failure's to undo.
-        rollback: (a, previous) => (a.stage === stage ? { ...a, stage: previous.stage } : a),
+        rollback: (a, previous) =>
+          a.stage === stage
+            ? { ...a, stage: previous.stage, stageHistory: previous.stageHistory }
+            : a,
       }),
     [client, mutate],
   );

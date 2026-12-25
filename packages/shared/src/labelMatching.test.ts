@@ -69,10 +69,7 @@ describe('matchPreparedAnswerToOption', () => {
   });
 });
 
-/**
- * The ambiguity invariant, which every forgiving rule in this module defers to. It used to be
- * re-derived at each call site; these pin it in the one place it now lives.
- */
+/** The ambiguity invariant, which every forgiving rule in this module defers to. */
 describe('uniqueMatch', () => {
   it('returns the sole candidate that satisfies the predicate', () => {
     expect(uniqueMatch(['a', 'bb', 'ccc'], (s) => s.length === 2)).toBe('bb');
@@ -107,9 +104,8 @@ describe('matchByContainment', () => {
   const questionOf = (entry: { question: string }) => entry.question;
 
   it("matches a form's longer phrasing against a shorter stored one, despite both ending in '?'", () => {
-    // The regression this pins: with trailing punctuation kept, the stored question is not a
-    // substring of the form's — the "?" lands mid-phrase — so this exact case, the one the feature
-    // exists for, silently never matched.
+    // With trailing punctuation kept, the "?" lands mid-phrase and the stored question is not a
+    // substring of the form's.
     expect(
       matchByContainment(stored, questionOf, 'Are you willing to relocate for this role?'),
     ).toBe(stored[0]);

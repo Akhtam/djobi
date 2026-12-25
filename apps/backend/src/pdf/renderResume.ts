@@ -87,6 +87,20 @@ interface TextStyle {
   lineHeightMultiplier?: number;
 }
 
+/** `text` with a space inside every word wider than `width`, wherever the line is full. */
+function breakWideWords(text: string, { font, size }: TextStyle, width: number): string {
+  const fits = (word: string) => font.getTextWidth(word, size) <= width;
+  return text.replace(/\S+/g, (word) => {
+    if (fits(word)) return word;
+    const pieces = [''];
+    for (const character of word) {
+      if (fits(pieces.at(-1)! + character)) pieces[pieces.length - 1] += character;
+      else pieces.push(character);
+    }
+    return pieces.join(' ');
+  });
+}
+
 /**
  * Lays a resume out top-down across as many pages as needed. The cursor is measured from the page
  * top and converted to PDF's bottom-left origin only when drawing. Overflow starts a new page —
@@ -186,16 +200,18 @@ class ResumeLayout {
   }
 
   /**
-   * Draws a wrapped paragraph. `layoutText` never splits a word, so no hyphen enters the content
-   * stream to fail `preflightResumePdf`'s text comparison.
+   * Draws a wrapped paragraph. `layoutText` never splits a word, so one wider than the line (a long
+   * URL) is broken here; it would run off the page. No hyphen is added: it would become part of the
+   * URL.
    */
   drawParagraph(text: string, style: TextStyle, indent = 0): void {
     const lineHeight = this.lineHeightFor(style.size, style.lineHeightMultiplier);
+    const width = this.wrapWidth(this.contentWidth - indent, text, style);
     const { lines } = layoutText(
-      text,
+      breakWideWords(text, style, width),
       style.font,
       style.size,
-      this.wrapWidth(this.contentWidth - indent, text, style),
+      width,
       lineHeight,
     );
 
@@ -292,8 +308,9 @@ function contactLine(profile: RenderResumePdfProfile): string {
 }
 
 /**
- * Lays the resume out at one density; returns the bytes and page count. Contact info and education
- * come from `profile`; skills and experience from `tailoredResume`.
+ * Lays the resume out at one density; returns the bytes and page count. Skills and experience come
+ * from `tailoredResume`; everything else is printed as `profile` has it. An empty optional section
+ * gets no heading. `preflightResume.ts` checks this same order.
  */
 async function renderAtDensity(
   profile: RenderResumePdfProfile,
@@ -324,6 +341,11 @@ async function renderAtDensity(
   });
   layout.advance(14);
 
+  if (profile.summary?.trim()) {
+    layout.drawParagraph(profile.summary.trim(), layout.bodyStyle());
+    layout.advance(density.sectionGap);
+  }
+
   layout.drawSectionTitle('Skills', true);
   layout.drawParagraph(tailoredResume.skills.join(', '), layout.bodyStyle());
 
@@ -352,6 +374,29 @@ async function renderAtDensity(
     }
   });
 
+  if (profile.projects.length > 0) {
+    layout.drawSectionTitle('Projects', false);
+    profile.projects.forEach((project, index) => {
+      if (index > 0) layout.advance(density.entryGap);
+      layout.drawParagraph(project.name, { font: bold, size: BODY_SIZE });
+      if (project.link)
+        layout.drawParagraph(project.link, {
+          font: regular,
+          size: DATES_SIZE,
+          color: GREY_TEXT,
+        });
+      if (project.description) layout.drawParagraph(project.description, layout.bodyStyle());
+      for (const bullet of project.bullets) {
+        layout.advance(density.bulletGap);
+        layout.drawParagraph(`• ${bullet}`, layout.bodyStyle(), BULLET_INDENT);
+      }
+      if (project.technologies?.length) {
+        layout.advance(density.bulletGap);
+        layout.drawParagraph(project.technologies.join(', '), layout.bodyStyle());
+      }
+    });
+  }
+
   if (profile.education.length > 0) {
     layout.drawSectionTitle('Education', false);
     for (const entry of profile.education) {
@@ -359,6 +404,25 @@ async function renderAtDensity(
       const field = entry.field ? `, ${entry.field}` : '';
       const year = entry.graduationYear ? ` (${entry.graduationYear})` : '';
       layout.drawParagraph(`${entry.degree}${field} — ${entry.school}${year}`, layout.bodyStyle());
+    }
+  }
+
+  const honours = [
+    ['Certifications', profile.certifications],
+    ['Awards', profile.awards],
+  ] as const;
+  for (const [title, entries] of honours) {
+    if (entries.length === 0) continue;
+    layout.drawSectionTitle(title, false);
+    for (const entry of entries) {
+      layout.advance(density.bulletGap);
+      const { name, issuer, date } = entry;
+      layout.drawParagraph(
+        `${[name, issuer].filter(Boolean).join(' — ')}${date ? ` (${date})` : ''}`,
+        layout.bodyStyle(),
+      );
+      if ('description' in entry && entry.description)
+        layout.drawParagraph(entry.description, layout.bodyStyle(), BULLET_INDENT);
     }
   }
 

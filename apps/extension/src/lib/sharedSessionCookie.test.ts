@@ -152,3 +152,57 @@ describe('without a chrome.cookies API', () => {
     await expect(clearSharedSessionToken()).resolves.toBeUndefined();
   });
 });
+
+/** Better Auth renames the cookie on https, and reads only that name back. */
+describe('a backend served over https', () => {
+  const HTTPS_ORIGIN = 'https://api.djobi.example';
+  const DEV_ORIGIN = 'http://localhost:5173';
+  const SECURE_NAME = '__Secure-better-auth.session_token';
+
+  async function loadOverHttps() {
+    vi.resetModules();
+    vi.doMock('../extensionConfig', () => ({
+      EXTENSION_BACKEND_ORIGIN: HTTPS_ORIGIN,
+      DASHBOARD_DEV_ORIGINS: [DEV_ORIGIN],
+    }));
+    return import('./sharedSessionCookie');
+  }
+
+  afterEach(() => {
+    vi.doUnmock('../extensionConfig');
+    vi.resetModules();
+  });
+
+  it('reads the __Secure- cookie', async () => {
+    const { getSharedSessionToken } = await loadOverHttps();
+    cookies.store.set(SECURE_NAME, { value: 'token%3D' } as chrome.cookies.Cookie);
+
+    await expect(getSharedSessionToken()).resolves.toBe('token=');
+    expect(cookies.get).toHaveBeenCalledWith({ url: HTTPS_ORIGIN, name: SECURE_NAME });
+  });
+
+  it('writes the __Secure- cookie as secure, and the plain name on an http dev origin', async () => {
+    const { setSharedSessionToken } = await loadOverHttps();
+    await setSharedSessionToken('token');
+
+    expect(cookies.set).toHaveBeenCalledWith(
+      expect.objectContaining({ url: HTTPS_ORIGIN, name: SECURE_NAME, secure: true }),
+    );
+    expect(cookies.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: DEV_ORIGIN,
+        name: 'better-auth.session_token',
+        secure: false,
+      }),
+    );
+  });
+
+  it('clears both on sign-out', async () => {
+    const { clearSharedSessionToken, setSharedSessionToken } = await loadOverHttps();
+    await setSharedSessionToken('token');
+    await clearSharedSessionToken();
+
+    expect(cookies.remove).toHaveBeenCalledWith({ url: HTTPS_ORIGIN, name: SECURE_NAME });
+    expect(cookies.store.size).toBe(0);
+  });
+});

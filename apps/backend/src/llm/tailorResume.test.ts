@@ -1,7 +1,6 @@
 import { baseResumeOf, TailoredResumeSchema, type JobInfo, type Profile } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  generation,
   mockDoGenerate,
   modelCall,
   objectGeneration,
@@ -21,6 +20,10 @@ const profile: Profile = {
   phone: null,
   location: 'Remote',
   links: { linkedin: null, portfolio: null, github: null },
+  summary: null,
+  projects: [],
+  certifications: [],
+  awards: [],
   workExperience: [
     {
       company: 'Acme Corp',
@@ -113,9 +116,8 @@ describe('tailorResume', () => {
     const schema = request.responseFormat.schema;
     expect(schema.properties).not.toHaveProperty('skillIndices');
     expect(schema.properties).not.toHaveProperty('skills');
-    // Keywords each provider takes a different view of. `strict: true` used to reject these before
-    // a request was ever sent; nothing does now, so the schemas have to stay inside the subset
-    // every route can serve, and this is what says so.
+    // Keywords that providers support differently. Nothing rejects them before a request is sent,
+    // so the schemas have to stay inside the subset every route can serve.
     expect(JSON.stringify(schema)).not.toContain('minimum');
     expect(JSON.stringify(schema)).not.toContain('minLength');
     const roleProperties = schema.properties.workExperience.items.properties;
@@ -183,6 +185,25 @@ describe('tailorResume', () => {
       },
     ]);
     expect(promptText()).toContain('Prioritize keeping or selecting the bullets it names');
+  });
+
+  it('counts a project as evidence, but does not offer it as a bullet to place in a role', async () => {
+    mockDoGenerate.mockResolvedValue(objectGeneration({ workExperience: [] }));
+    const bullet = 'Wrote a message queue in Rust';
+    const withProject = {
+      ...profile,
+      projects: [
+        { name: 'Tidepool', description: '', bullets: [bullet], link: null, technologies: null },
+      ],
+    };
+    const requirement = { ...jobInfo.requirements[0]!, text: 'Experience with Rust' };
+
+    await tailorResume(withProject as never, { ...jobInfo, requirements: [requirement] });
+
+    const [, afterProfile] = promptText().split('</base_profile>');
+    expect(promptText().split('</base_profile>')[0]).not.toContain('Tidepool');
+    expect(afterProfile).toContain(bullet);
+    expect(afterProfile).toContain('direct-evidence');
   });
 
   it('omits the requirement_evidence block entirely when the posting states no requirements', async () => {

@@ -4,6 +4,8 @@
  */
 import {
   ApplicationStageSchema,
+  appliedAt,
+  type ApplicationListItem,
   type ApplicationStage,
   type KeywordCategory,
   NoteCategorySchema,
@@ -25,7 +27,9 @@ export const IN_PROGRESS_STAGES: readonly ApplicationStage[] = ['phone_screen', 
  * Hand-listed; a test asserts every stage maps to an existing pill via `stageFilterOf`.
  */
 export const STAGE_FILTERS = [
+  'saved',
   'applied',
+  'no_reply',
   'phone_screen',
   'onsite',
   'offer',
@@ -55,13 +59,33 @@ export function stageFilterOf(stage: ApplicationStage): StageFilter {
 
 /** Human-readable stage names. The enum values are snake_case and must not reach the screen. */
 export const STAGE_LABELS: Record<ApplicationStage, string> = {
+  saved: 'Saved',
   applied: 'Applied',
+  no_reply: 'No reply',
   rejected_ats: 'Rejected (ATS)',
   phone_screen: 'Phone screen',
   onsite: 'Onsite',
   offer: 'Offer',
   rejected: 'Rejected',
 };
+
+type Dated = Pick<ApplicationListItem, 'stage' | 'createdAt' | 'stageHistory'>;
+
+/** When the candidate applied; for a job still only saved, when it was saved. */
+export function appliedOrSavedAt(application: Dated): string {
+  return appliedAt(application) ?? application.createdAt;
+}
+
+/** How long to wait for an answer before suggesting there won't be one. */
+const NO_REPLY_AFTER_DAYS = 30;
+
+/** How many days `application` has waited in `applied`, or `null` while that is unremarkable. */
+export function daysWithoutReply(application: Dated, now: Date): number | null {
+  if (application.stage !== 'applied') return null;
+  const since = new Date(appliedOrSavedAt(application));
+  const days = Math.floor((now.getTime() - since.getTime()) / 86_400_000);
+  return days >= NO_REPLY_AFTER_DAYS ? days : null;
+}
 
 /** A stage's colour modifier class; colours live in `App.css` on the shared token set. */
 export function stageClass(stage: ApplicationStage): string {

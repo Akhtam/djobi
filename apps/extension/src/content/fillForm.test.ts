@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DetectedField } from '@djobi/shared';
 import { attachResumeFile, fillForm, fillPage } from './fillForm';
 import { resolveField } from './detectedFieldDom';
@@ -682,12 +682,10 @@ describe('fillForm', () => {
   });
 
   it('fills a react-select combobox, which opens on mousedown and clears its own search text on select', async () => {
-    // The widget this project kept failing on, reproduced from its actual contract rather than
-    // imagined: react-select binds its control to `onMouseDown` and *only* an option to `onClick`;
-    // its trigger is a search input whose text it wipes the moment a choice is accepted; and it
-    // renders the chosen label into a separate element, alongside a hidden `<input required>` that
-    // exists exactly while it holds no value — the element every "This field is required." under a
-    // visibly-filled Greenhouse dropdown was coming from.
+    // react-select binds its control to `onMouseDown` and only an option to `onClick`, wipes its
+    // search text when a choice is accepted, and renders the chosen label in a separate element. A
+    // hidden `<input required>` exists exactly while it holds no value, and is what triggers "This
+    // field is required."
     reactSelect(['LinkedIn', 'Otta']);
 
     const filled = await fillForm(document, [COMBOBOX_FIELD], { f1: 'LinkedIn' }, FAST);
@@ -701,9 +699,8 @@ describe('fillForm', () => {
   });
 
   it('reports a react-select combobox unfilled when the widget ignored the option press, rather than trusting the search text left behind', async () => {
-    // The inversion that made the bug invisible. Search text renders identically to a chosen value,
-    // so reading the trigger reported *this* — a field the ATS will reject as empty — as filled,
-    // and the real success above as a failure.
+    // Search text looks identical to a chosen value, so reading the trigger would report a field
+    // the ATS will reject as empty as filled.
     reactSelect(['LinkedIn'], { ignoreSelect: true });
 
     const filled = await fillForm(document, [COMBOBOX_FIELD], { f1: 'LinkedIn' }, FAST);
@@ -775,11 +772,8 @@ describe('fillForm', () => {
       FAST,
     );
 
-    // Two presses, not one: these buttons never set `aria-checked`, so `fillGroup`'s verification
-    // fails after the first pass and the retry pass presses the same choice again — the documented
-    // behaviour for a widget that ignores a press (`fillForm.ts`'s `activateChoice`). The single
-    // press this used to assert was an artefact of the call not being awaited: the assertion ran
-    // while the retry was still pending, so it measured the first pass only.
+    // Two presses: these buttons never set `aria-checked`, so verification fails after the first
+    // pass and the retry presses the same choice again (`fillForm.ts`'s `activateChoice`).
     expect(clicked).toEqual(['opt-no', 'opt-no']);
   });
 
@@ -812,19 +806,14 @@ describe('fillForm', () => {
       FAST,
     );
 
-    // Two presses, not one: these buttons never set `aria-checked`, so `fillGroup`'s verification
-    // fails after the first pass and the retry pass presses the same choice again — the documented
-    // behaviour for a widget that ignores a press (`fillForm.ts`'s `activateChoice`). The single
-    // press this used to assert was an artefact of the call not being awaited: the assertion ran
-    // while the retry was still pending, so it measured the first pass only.
+    // Two presses, for the same reason as above: these buttons never set `aria-checked`.
     expect(clicked).toEqual(['opt-yes', 'opt-yes']);
   });
 
   it('presses an ARIA choice through the full mouse sequence, for a group whose buttons act on mousedown', async () => {
-    // The mirror of the react-select trigger case, on the other widget shape: an ARIA choice is a
-    // `<button>` with no activation behaviour of its own, so whether a press registers is entirely
-    // down to which event the widget bound. Ashby's yes/no buttons are this shape, and a lone
-    // `click()` — what this module used to send every group — reaches a `mousedown` handler never.
+    // An ARIA choice is a `<button>` with no activation behaviour of its own, so only the event the
+    // widget bound registers. A lone `click()` never reaches a `mousedown` handler, which Ashby's
+    // yes/no buttons can use.
     document.body.innerHTML = `
       <div id="f1" role="radiogroup">
         <button type="button" role="radio" id="opt-yes" aria-checked="false">Yes</button>
@@ -1012,12 +1001,217 @@ describe('resolveField', () => {
   });
 });
 
+/** How long a form with choices it doesn't offer may hold up a fill, and what must still be waited for. */
+describe('waiting on a combobox menu', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  const combobox = (id: string) =>
+    field({ id, selector: `#${id}`, category: 'question', elementRole: 'combobox' });
+
+  /** Runs a fill on the real timings, answering what it filled and how long a candidate waited. */
+  async function timedFill(fields: DetectedField[], values: Record<string, string>) {
+    const start = Date.now();
+    const fill = fillForm(document, fields, values).then((filled) => ({
+      filled,
+      ms: Date.now() - start,
+    }));
+    await vi.runAllTimersAsync();
+    return fill;
+  }
+
+  /** A trigger with a listbox of its own; `onOpen` renders into it, on each press. */
+  function menu(tag: 'button' | 'input', onOpen: (listbox: HTMLElement) => void) {
+    document.body.innerHTML = `<div><${tag} id="c" role="combobox" aria-controls="m" aria-expanded="false"></${tag}><div id="m" role="listbox"></div></div>`;
+    const trigger = document.querySelector<HTMLElement>('#c')!;
+    const listbox = document.querySelector<HTMLElement>('#m')!;
+    const presses = vi.fn(() => {
+      trigger.setAttribute('aria-expanded', 'true');
+      onOpen(listbox);
+    });
+    trigger.addEventListener('mousedown', presses);
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') trigger.setAttribute('aria-expanded', 'false');
+    });
+    return { trigger, presses };
+  }
+
+  function offer(listbox: HTMLElement, label: string) {
+    const option = document.createElement('div');
+    option.setAttribute('role', 'option');
+    option.textContent = label;
+    option.addEventListener('click', () => {
+      const trigger = document.querySelector<HTMLElement>('#c')!;
+      if (trigger instanceof HTMLInputElement) {
+        // As react-select does: the search text goes, and the choice renders beside it.
+        trigger.value = '';
+        trigger.insertAdjacentHTML('afterend', `<span>${label}</span>`);
+      } else trigger.textContent = label;
+      listbox.replaceChildren();
+    });
+    listbox.replaceChildren(option);
+  }
+
+  /** Ashby's location search: a pressed result stays in the input, spelled as the site has it. */
+  function placeSearch(...places: string[]) {
+    const { trigger } = menu('input', (listbox) => {
+      listbox.replaceChildren(
+        ...places.map((place) => {
+          const option = document.createElement('div');
+          option.setAttribute('role', 'option');
+          option.textContent = place;
+          option.addEventListener('click', () => {
+            (trigger as HTMLInputElement).value = place;
+            trigger.setAttribute('aria-expanded', 'false');
+          });
+          return option;
+        }),
+      );
+    });
+    return trigger as HTMLInputElement;
+  }
+
+  it('picks the place a site spells out in full', async () => {
+    const trigger = placeSearch(
+      'San Francisco, California, United States',
+      'San Francisco, Córdoba, Argentina',
+    );
+    const { filled } = await timedFill([combobox('c')], { c: 'San Francisco, CA' });
+    expect(filled).toEqual(['c']);
+    expect(trigger.value).toBe('San Francisco, California, United States');
+  });
+
+  it('leaves a place empty when two results could be it', async () => {
+    const trigger = placeSearch('Portland, Oregon, United States', 'Portland City, Oregon, USA');
+    const { filled } = await timedFill([combobox('c')], { c: 'Portland, OR' });
+    expect(filled).toEqual([]);
+    expect(trigger.value).toBe('');
+  });
+
+  it('does not make the candidate wait twice over for each combobox that never opens', async () => {
+    const ids = ['c1', 'c2', 'c3', 'c4', 'c5'];
+    document.body.innerHTML = ids
+      .map((id) => `<div><button id="${id}" role="combobox"></button></div>`)
+      .join('');
+
+    const { filled, ms } = await timedFill(
+      ids.map(combobox),
+      Object.fromEntries(ids.map((id) => [id, 'Nope'])),
+    );
+
+    expect(filled).toEqual([]);
+    expect(ms).toBeLessThan(5_000);
+  });
+
+  it('shares one retry wait between searchable comboboxes, each of which gets a full first one', async () => {
+    const ids = ['c1', 'c2', 'c3', 'c4', 'c5'];
+    document.body.innerHTML = ids
+      .map((id) => `<div><input id="${id}" role="combobox" /></div>`)
+      .join('');
+
+    const { ms } = await timedFill(
+      ids.map(combobox),
+      Object.fromEntries(ids.map((id) => [id, 'Nope'])),
+    );
+
+    // Five first waits of 1s are kept: a search may be on the network. Five more are not.
+    expect(ms).toBeLessThan(8_500);
+  });
+
+  it('stops as soon as an open menu has shown its choices, and does not ask it again', async () => {
+    const { trigger, presses } = menu('button', (listbox) => offer(listbox, 'Otta'));
+
+    const { filled, ms } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual([]);
+    expect(presses).toHaveBeenCalledTimes(1);
+    expect(ms).toBeLessThan(700);
+    // Left open, it could answer the next field.
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('stops when a search says nothing matched', async () => {
+    const { presses } = menu('input', (listbox) => (listbox.textContent = 'No options'));
+
+    const { ms } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(presses).toHaveBeenCalledTimes(1);
+    // One full wait, since the answer may still be on its way, and no second one.
+    expect(ms).toBeLessThan(1_700);
+  });
+
+  it('does not take “No results” as final while a search may still be answered', async () => {
+    menu('input', (listbox) => {
+      listbox.textContent = 'No results';
+      setTimeout(() => offer(listbox, 'LinkedIn'), 600);
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
+  });
+
+  it('waits for a choice that arrives late over the network', async () => {
+    menu('button', (listbox) => {
+      listbox.textContent = 'Loading…';
+      setTimeout(() => offer(listbox, 'LinkedIn'), 800);
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
+  });
+
+  it('does not take default options for the results of a search still running', async () => {
+    menu('input', (listbox) => {
+      offer(listbox, 'Otta');
+      setTimeout(() => offer(listbox, 'LinkedIn'), 800);
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
+  });
+
+  it('does not take the choices of a menu marked busy as final', async () => {
+    menu('button', (listbox) => {
+      listbox.setAttribute('aria-busy', 'true');
+      offer(listbox, 'Otta');
+      setTimeout(() => {
+        listbox.removeAttribute('aria-busy');
+        offer(listbox, 'LinkedIn');
+      }, 800);
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
+  });
+
+  it('keeps waiting while a menu is still filling in', async () => {
+    menu('button', (listbox) => {
+      ['A', 'B', 'C', 'LinkedIn'].forEach((label, i) =>
+        setTimeout(() => offer(listbox, label), 200 * i),
+      );
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
+  });
+});
+
 describe('attachResumeFile', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
 
-  it("sets the file input's files and dispatches a change event", () => {
+  it("sets the file input's files and dispatches a change event", async () => {
     document.body.innerHTML = `<input type="file" id="resume" />`;
     const input = document.querySelector<HTMLInputElement>('#resume')!;
     let changeEventFired = false;
@@ -1026,14 +1220,14 @@ describe('attachResumeFile', () => {
     });
     const file = new File(['%PDF-1.4 ...'], 'resume.pdf', { type: 'application/pdf' });
 
-    attachResumeFile(input, file);
+    await attachResumeFile(input, file, 0);
 
     expect(input.files).toHaveLength(1);
     expect(input.files?.[0]).toBe(file);
     expect(changeEventFired).toBe(true);
   });
 
-  it('bubbles the drag/drop sequence up to an ancestor dropzone wrapper, for widgets that only listen there', () => {
+  it('bubbles the drag/drop sequence up to an ancestor dropzone wrapper, for widgets that only listen there', async () => {
     document.body.innerHTML = `<div class="dropzone"><input type="file" id="resume" /></div>`;
     const input = document.querySelector<HTMLInputElement>('#resume')!;
     const dropzone = document.querySelector('.dropzone')!;
@@ -1043,12 +1237,12 @@ describe('attachResumeFile', () => {
     }
     const file = new File(['%PDF-1.4 ...'], 'resume.pdf', { type: 'application/pdf' });
 
-    attachResumeFile(input, file);
+    await attachResumeFile(input, file, 0);
 
     expect(dropzoneEvents).toEqual(['dragenter', 'dragover', 'drop']);
   });
 
-  it('fires change before the drag sequence, so a dropzone sees the real file first', () => {
+  it('falls back to the drag sequence only after change, so a dropzone sees the real file first', async () => {
     document.body.innerHTML = `<input type="file" id="resume" />`;
     const input = document.querySelector<HTMLInputElement>('#resume')!;
     const inputEvents: string[] = [];
@@ -1057,16 +1251,14 @@ describe('attachResumeFile', () => {
     }
     const file = new File(['%PDF-1.4 ...'], 'resume.pdf', { type: 'application/pdf' });
 
-    attachResumeFile(input, file);
+    await attachResumeFile(input, file, 0);
 
     expect(inputEvents).toEqual(['change', 'dragenter', 'dragover', 'drop']);
   });
 
-  it("exposes the file through the drop event's `dataTransfer.items`, the list react-dropzone reads", () => {
-    // Regression: `items` used to be `{ add: () => {} }` — truthy, so react-dropzone's
-    // file-selector took its `items` branch, found no `length`, and extracted zero files while
-    // ignoring `files` entirely. Ashby's uploader is react-dropzone, so the resume silently never
-    // attached.
+  it("exposes the file through the drop event's `dataTransfer.items`, the list react-dropzone reads", async () => {
+    // react-dropzone (Ashby) reads `items` whenever it is truthy and ignores `files`, so an `items`
+    // stub without a length makes it extract no files.
     document.body.innerHTML = `<input type="file" id="resume" />`;
     const input = document.querySelector<HTMLInputElement>('#resume')!;
     const file = new File(['%PDF-1.4 ...'], 'resume.pdf', { type: 'application/pdf' });
@@ -1075,11 +1267,92 @@ describe('attachResumeFile', () => {
       dropped = (event as DragEvent).dataTransfer;
     });
 
-    attachResumeFile(input, file);
+    await attachResumeFile(input, file, 0);
 
     const items = dropped!.items;
     expect(items).toHaveLength(1);
     expect(Array.from(items as unknown as ArrayLike<DataTransferItem>)[0]!.kind).toBe('file');
+  });
+
+  /** Which of the two deliveries a dropzone around the input saw. */
+  function dropzone(onFile: (type: string, input: HTMLInputElement) => void = () => {}) {
+    document.body.innerHTML = `<form><div class="zone"><input type="file" id="resume" /><p></p></div></form>`;
+    const input = document.querySelector<HTMLInputElement>('#resume')!;
+    const seen: string[] = [];
+    for (const type of ['change', 'drop'])
+      document.querySelector('.zone')!.addEventListener(type, () => {
+        seen.push(type);
+        onFile(type, input);
+      });
+    return { input, seen, status: document.querySelector('p')! };
+  }
+  const resume = () => new File(['%PDF'], 'resume.pdf', { type: 'application/pdf' });
+
+  it('delivers the file once to a widget that takes it on change and would take a drop too', async () => {
+    const { input, seen, status } = dropzone(() => (status.textContent = 'Uploading…'));
+
+    await expect(attachResumeFile(input, resume(), 0)).resolves.toBe(true);
+
+    expect(seen).toEqual(['change']);
+  });
+
+  it('waits for a widget that reacts a moment later before trying the drop', async () => {
+    const { input, seen, status } = dropzone(() => {
+      setTimeout(() => (status.textContent = 'resume.pdf'), 5);
+    });
+
+    await attachResumeFile(input, resume(), 40);
+
+    expect(seen).toEqual(['change']);
+  });
+
+  it('counts a file the widget took over and emptied its input of', async () => {
+    const { input, status } = dropzone((_type, el) => {
+      Object.defineProperty(el, 'files', { value: [], configurable: true });
+      status.textContent = 'resume.pdf (12 KB)';
+    });
+
+    await expect(attachResumeFile(input, resume(), 0)).resolves.toBe(true);
+  });
+
+  it('does not count one the widget emptied its input of to refuse', async () => {
+    const { input, status } = dropzone((_type, el) => {
+      Object.defineProperty(el, 'files', { value: [], configurable: true });
+      status.textContent = 'File type not supported';
+    });
+
+    await expect(attachResumeFile(input, resume(), 0)).resolves.toBe(false);
+  });
+
+  it('still tries the drop when only styling changed, which focus alone can do', async () => {
+    const { input, seen } = dropzone((type, el) => {
+      if (type === 'change') el.parentElement!.className = 'zone is-focused';
+    });
+
+    await attachResumeFile(input, resume(), 0);
+
+    expect(seen).toEqual(['change', 'drop']);
+  });
+
+  it('still tries the drop when something outside the widget changed', async () => {
+    const { input, seen } = dropzone((type) => {
+      if (type === 'change') document.querySelector('form')!.append(document.createElement('hr'));
+    });
+
+    await attachResumeFile(input, resume(), 0);
+
+    expect(seen).toEqual(['change', 'drop']);
+  });
+
+  it('does not drop onto an input the widget has replaced', async () => {
+    const { input, seen, status } = dropzone((_type, el) => {
+      el.remove();
+      status.textContent = 'resume.pdf';
+    });
+
+    await expect(attachResumeFile(input, resume(), 0)).resolves.toBe(true);
+
+    expect(seen).toEqual(['change']);
   });
 });
 

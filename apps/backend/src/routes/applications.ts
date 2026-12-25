@@ -57,7 +57,8 @@ export function applicationsRoute(store: ApplicationStore): Hono<AuthEnv> {
 
   /**
    * `?jobUrl=` returns full matching rows; with `response=compact` it returns the Duplicate Guard's
-   * summary instead. A query, since `/applications/…` is taken by `:id`.
+   * summary instead. A query, since `/applications/…` is taken by `:id`. Without it, every row as an
+   * `ApplicationListItem` — no posting text, which `/applications/:id` has.
    */
   route.get('/applications', queryParams(ListApplicationsQuerySchema), async (c) => {
     const { jobUrl } = c.req.valid('query');
@@ -98,16 +99,16 @@ export function applicationsRoute(store: ApplicationStore): Hono<AuthEnv> {
       ),
   );
 
-  /** Stage changes (dashboard). */
+  /** Stage changes. */
   route.patch(
     '/applications/:id/stage',
     pathParams(ApplicationIdParamSchema),
     jsonBody(UpdateApplicationStageRequestSchema),
     async (c) => {
-      const { stage } = c.req.valid('json');
+      const { stage, from } = c.req.valid('json');
       return writeResponse(
         c,
-        await store.setStage(c.get('userId'), c.req.valid('param').id, stage),
+        await store.setStage(c.get('userId'), c.req.valid('param').id, stage, from),
       );
     },
   );

@@ -57,6 +57,8 @@ function application(overrides: Partial<Application> = {}): Application {
     createdAt: '2026-03-01T00:00:00.000Z',
     source: 'autofill',
     stage: 'applied',
+    stageHistory: [],
+    resumeProfile: null,
     jobInfo: {
       company: 'Acme',
       team: null,
@@ -425,6 +427,14 @@ describe('outcomeOf', () => {
     expect(outcomeOf('rejected')).toBe('responded');
   });
 
+  it('reads a wait the candidate gave up on as no response', () => {
+    expect(outcomeOf('no_reply')).toBe('no-response');
+  });
+
+  it('gives a job never applied to no outcome at all', () => {
+    expect(outcomeOf('saved')).toBeNull();
+  });
+
   it('reads applied as pending, never as a rejection', () => {
     expect(outcomeOf('applied')).toBe('pending');
   });
@@ -448,6 +458,12 @@ describe('responseRate', () => {
       pending: 2,
       rate: 2 / 5,
     });
+  });
+
+  it('leaves jobs that were only saved out of every count', () => {
+    expect(
+      responseRate([application({ stage: 'saved' }), application({ stage: 'offer' })]),
+    ).toEqual({ responded: 1, decided: 1, pending: 0, rate: null });
   });
 
   it('withholds a rate below the minimum sample, reporting the counts alone', () => {

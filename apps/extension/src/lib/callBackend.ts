@@ -15,8 +15,7 @@ export { HttpError, isUnauthorized, userMessage, type HttpErrorKind } from '@djo
 
 /**
  * Default per-call budget. 90s is well above a single call (a cold `/extract-job` measured ~17s)
- * without making fast routes like `GET /profile` look frozen when they hang; `/analyze` sets its
- * own.
+ * without making fast routes like `GET /profile` look frozen when they hang.
  */
 const REQUEST_TIMEOUT_MS = 90_000;
 

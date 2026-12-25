@@ -22,14 +22,17 @@ describe('RunNoticeView', () => {
         company: 'Acme',
         roleTitle: 'Staff Engineer',
         stage: 'phone_screen',
-        createdAt: '2026-08-01T12:00:00.000Z',
+        createdAt: '2026-07-04T12:00:00.000Z',
+        appliedAt: '2026-08-01T12:00:00.000Z',
         count: 1,
       },
     };
     const onAction = vi.fn();
     render(<RunNoticeView notice={notice} onAction={onAction} />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('You already applied to this job on');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You already applied to this job on August 1, 2026.',
+    );
     expect(screen.getByRole('status')).toHaveTextContent('Staff Engineer at Acme');
     fireEvent.click(screen.getByRole('button', { name: 'Analyze and apply anyway' }));
     expect(onAction).toHaveBeenCalledWith('analyze-anyway');
@@ -46,7 +49,8 @@ describe('RunNoticeView', () => {
         company: 'Acme',
         roleTitle: 'Staff Engineer',
         stage: 'applied',
-        createdAt: '2026-08-01T12:00:00.000Z',
+        createdAt: '2026-07-04T12:00:00.000Z',
+        appliedAt: '2026-08-01T12:00:00.000Z',
         count: 3,
       },
     };
@@ -175,6 +179,44 @@ describe('RunNoticeView', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('The save may have gone through');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onAction).toHaveBeenCalledWith('retry-save');
+  });
+
+  it('says the previous result is still here when a re-analysis failed beside it', () => {
+    const onAction = vi.fn();
+    render(
+      <RunNoticeView
+        notice={{
+          kind: 'analyze-failed',
+          slot: 'inline',
+          tone: 'error',
+          action: 'retry-analysis',
+          reason: 'temporary',
+        }}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('This is your previous result');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onAction).toHaveBeenCalledWith('retry-analysis');
+  });
+
+  it('says it was the tailoring that failed, not the reading of the posting', () => {
+    const onAction = vi.fn();
+    render(
+      <RunNoticeView
+        notice={{
+          kind: 'tailor-failed',
+          slot: 'outcome',
+          tone: 'error',
+          action: 'retry-tailor',
+          reason: 'invalid-model-output',
+        }}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('tailoring your resume');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onAction).toHaveBeenCalledWith('retry-tailor');
   });
 
   it('sends a signed-out candidate to the options page rather than reporting a generic failure', () => {

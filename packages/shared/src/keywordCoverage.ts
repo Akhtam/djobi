@@ -10,7 +10,8 @@
  *   "Kubernetes"), which extraction already captured. Erring toward "missing" is deliberate — a
  *   false "covered" hides the gap the candidate came to find.
  */
-import { containsAsWords, normalizeKeyword } from './labelMatching.js';
+import { containsAsWords, isShortSkill, mentionsSkill, normalizeKeyword } from './labelMatching.js';
+import { untailoredLines, type UntailoredSections } from './resumeSections.js';
 import type { JobInfo, Profile, TailoredResume } from './schemas.js';
 
 /** Where a keyword was found — or that it was not. */
@@ -28,32 +29,33 @@ export interface KeywordCoverage {
 /**
  * Every keyword in `jobInfo`, in posting order, with what `resume` evidences.
  *
- * Skills are checked before bullets and the first hit wins (skills are what an ATS indexes as
+ * Skills are checked before the resume's other lines and the first hit wins (skills are what an ATS indexes as
  * discrete terms). Blank keywords are skipped. Only `keywords` is needed, so Analytics can pass a
  * synthesized `{ keywords }`.
  */
 export function keywordCoverage(
   resume: TailoredResume,
   jobInfo: Pick<JobInfo, 'keywords'>,
-  profile: Pick<Profile, 'workExperience'>,
+  profile: Pick<Profile, 'workExperience'> & UntailoredSections,
 ): KeywordCoverage[] {
-  const bullets = resume.workExperience.flatMap((entry) => entry.bullets);
+  const bullets = [
+    ...resume.workExperience.flatMap((entry) => entry.bullets),
+    ...untailoredLines(profile),
+  ];
   const sourceBullets = profile.workExperience.flatMap((entry) => entry.bullets);
 
   return jobInfo.keywords.flatMap(({ term: keyword, postingSpelling }): KeywordCoverage[] => {
     // Either spelling counts as evidence; the report still names the canonical `term`.
-    const needles = [
-      normalizeKeyword(keyword),
-      postingSpelling ? normalizeKeyword(postingSpelling) : '',
-    ]
-      .filter(Boolean)
-      .filter((value, index, all) => all.indexOf(value) === index);
-    if (needles.length === 0) return [];
+    const spellings = [keyword.trim(), postingSpelling?.trim() ?? ''].filter(Boolean);
+    if (spellings.length === 0) return [];
 
-    const carries = (candidate: string): boolean => {
-      const normalized = normalizeKeyword(candidate);
-      return needles.some((needle) => containsAsWords(normalized, needle));
-    };
+    const carries = (candidate: string): boolean =>
+      spellings.some((spelling) =>
+        // Normalizing lowercases, which would turn the skill "Go" into the word "go".
+        isShortSkill(spelling)
+          ? mentionsSkill(candidate, spelling)
+          : containsAsWords(normalizeKeyword(candidate), normalizeKeyword(spelling)),
+      );
 
     const skill = resume.skills.find(carries);
     if (skill) return [{ keyword, verdict: 'skills', evidence: skill }];

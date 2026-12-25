@@ -1,4 +1,5 @@
 import type { ExtractedProfile } from '@djobi/shared';
+import { ApplicationListItemSchema } from '@djobi/shared';
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '@djobi/http-client';
 import { createFixtureDashboardClient } from './dashboardClient';
@@ -106,7 +107,7 @@ describe('createFixtureDashboardClient', () => {
     expect(created.id).toBeTruthy();
     expect(created.createdAt).toBeTruthy();
     expect(created.source).toBe('manual');
-    expect((await client.listApplications())[0]).toEqual(created);
+    expect((await client.listApplications())[0]).toEqual(ApplicationListItemSchema.parse(created));
   });
 
   it('returns the same row for a repeated idempotency key instead of creating a second one', async () => {
@@ -125,6 +126,28 @@ describe('createFixtureDashboardClient', () => {
 
     expect(second).toEqual(first);
     expect((await client.listApplications()).filter((a) => a.id === first.id)).toHaveLength(1);
+  });
+
+  it('saves an edited retry onto the same row, leaving what the record owns alone', async () => {
+    const client = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
+    const { id: _id, createdAt: _createdAt, ...template } = fixtureApplications[0]!;
+    const first = await client.createApplication({ ...template, company: 'Typo' }, 'retry-key');
+    await client.updateStage(first.id, 'offer');
+
+    const second = await client.createApplication({ ...template, company: 'Fixed' }, 'retry-key');
+
+    expect(second).toMatchObject({ id: first.id, company: 'Fixed', stage: 'offer' });
+    expect(await client.listApplications()).toHaveLength(fixtureApplications.length + 1);
+  });
+
+  it('keeps posting text out of the list and hands it over by id', async () => {
+    const client = createFixtureDashboardClient(fixtureApplications);
+
+    for (const row of await client.listApplications())
+      expect(row).not.toHaveProperty('rawDescription');
+    await expect(client.getPostingText('app-brex')).resolves.toMatch(/Senior Frontend Engineer/);
+    await expect(client.getPostingText('app-sonar')).resolves.toBeNull();
+    await expect(client.getPostingText('nope')).rejects.toThrow();
   });
 
   it('reports duplicates for an exact posting URL', async () => {

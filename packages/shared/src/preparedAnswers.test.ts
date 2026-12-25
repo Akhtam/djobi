@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { matchScreeningTopic } from './screeningAnswers.js';
 import { matchPreparedAnswerToOption } from './labelMatching.js';
-import { preparedAnswerFor, splitPreparedQuestions } from './preparedAnswers.js';
+import {
+  preparedAnswerFor,
+  splitPreparedQuestions,
+  withRememberedAnswer,
+} from './preparedAnswers.js';
 
 const profile = {
   screeningAnswers: {
@@ -198,13 +202,33 @@ describe('splitPreparedQuestions', () => {
     ]);
   });
 
-  it('sends every question to the model when the profile predates prepared answers', () => {
-    const { resolved, forModel } = splitPreparedQuestions({} as never, [
-      { fieldId: 'f1', question: 'Will you require sponsorship?', options: ['Yes', 'No'] },
-    ]);
+  it('leaves a screening question with no stored answer to the candidate, never to the model', () => {
+    const disability = { fieldId: 'f1', question: 'Do you identify as having a disability?' };
+    const { resolved, forModel, forCandidate } = splitPreparedQuestions(profile, [disability]);
 
     expect(resolved).toEqual([]);
-    expect(forModel).toHaveLength(1);
+    expect(forModel).toEqual([]);
+    expect(forCandidate).toEqual([disability]);
+  });
+
+  it('does the same for a profile that predates prepared answers', () => {
+    const { forModel, forCandidate } = splitPreparedQuestions({} as never, [
+      { fieldId: 'f1', question: 'Will you require sponsorship?', options: ['Yes', 'No'] },
+      { fieldId: 'f2', question: 'Why do you want to work at Acme?' },
+    ]);
+
+    expect(forModel.map((question) => question.fieldId)).toEqual(['f2']);
+    expect(forCandidate.map((question) => question.fieldId)).toEqual(['f1']);
+  });
+
+  it('treats a stored answer of only spaces as no answer', () => {
+    const { resolved, forCandidate } = splitPreparedQuestions(
+      { screeningAnswers: { work_authorization: '  ' } },
+      [{ fieldId: 'f1', question: 'Are you legally authorized to work in the US?' }],
+    );
+
+    expect(resolved).toEqual([]);
+    expect(forCandidate).toHaveLength(1);
   });
 
   it('leaves an unprepared question to the model with no knownAnswer attached', () => {
@@ -216,3 +240,83 @@ describe('splitPreparedQuestions', () => {
     expect(forModel[0].knownAnswer).toBeUndefined();
   });
 });
+
+describe('withRememberedAnswer', () => {
+  const none = { screeningAnswers: {}, customAnswers: [] };
+
+  it('keeps a screening answer under its topic, so every wording of it is answered', () => {
+    const profile = withRememberedAnswer(none, 'Will you require visa sponsorship?', 'No');
+    expect(profile).toEqual({
+      screeningAnswers: { sponsorship_required: 'No' },
+      customAnswers: [],
+    });
+  });
+
+  it('keeps any other answer under the question, replacing the one it had', () => {
+    const once = withRememberedAnswer(none, 'What are you proudest of?', 'A launch.');
+    const twice = withRememberedAnswer(once, 'what are you proudest of', 'A rescue.');
+    expect(twice.customAnswers).toEqual([
+      { question: 'What are you proudest of?', answer: 'A rescue.' },
+    ]);
+  });
+
+  it('leaves the rest of the profile, and the profile it was given, alone', () => {
+    const profile = { fullName: 'Jane', ...none, customAnswers: [{ question: 'A?', answer: 'a' }] };
+    const next = withRememberedAnswer(profile, 'What are you proudest of?', 'A launch.');
+    expect(next.fullName).toBe('Jane');
+    expect(next.customAnswers).toHaveLength(2);
+    expect(profile.customAnswers).toHaveLength(1);
+  });
+});
+
+describe('an essay question that contains a screening word', () => {
+  const profile = {
+    screeningAnswers: {
+      disability_status: 'Decline to self-identify',
+      race_ethnicity: 'Decline to self-identify',
+      sponsorship_required: 'No',
+    },
+    customAnswers: [],
+  };
+
+  it.each([
+    'Describe your experience building products for users with disabilities',
+    'Describe a race condition you debugged',
+    'What is a race condition?',
+    'Tell us about a time you won over an executive sponsor',
+    'Do you have experience working with veterans?',
+  ])('is drafted, and remembered as itself: %s', (question) => {
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }])).toMatchObject({
+      resolved: [],
+      forModel: [{ question }],
+      forCandidate: [],
+    });
+    const remembered = withRememberedAnswer(profile, question, 'My essay.');
+    expect(remembered.screeningAnswers).toEqual(profile.screeningAnswers);
+    expect(remembered.customAnswers).toEqual([{ question, answer: 'My essay.' }]);
+  });
+
+  it.each([
+    ['Do you have a disability? If so, please describe any accommodation.', 'disability_status'],
+    ['Please describe your disability status', 'disability_status'],
+    ['How would you describe yourself (race/ethnicity)?', 'race_ethnicity'],
+    ['How do you identify your race?', 'race_ethnicity'],
+    ['Describe the visa sponsorship you require', 'sponsorship_required'],
+    ['Will you require sponsorship? Tell us about your visa.', 'sponsorship_required'],
+  ] as const)('is still a declaration when it asks about the candidate: %s', (question, topic) => {
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }]).resolved).toEqual([
+      { fieldId: 'q', question, answer: profile.screeningAnswers[topic] },
+    ]);
+  });
+});
+
+it.each(['Do you identify as transgender?', 'What are your pronouns?', 'Date of birth'])(
+  'leaves “%s” to the candidate, as no model can know it',
+  (question) => {
+    const profile = { screeningAnswers: {}, customAnswers: [] };
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }])).toMatchObject({
+      forModel: [],
+      forCandidate: [{ question }],
+    });
+  },
+);

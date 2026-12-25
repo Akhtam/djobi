@@ -51,7 +51,7 @@ export default defineManifest({
     // Local dev only (see `DASHBOARD_DEV_ORIGINS`).
     ...DASHBOARD_DEV_ORIGINS.map((origin) => `${origin}/*`),
     'https://boards-api.greenhouse.io/*',
-    // No Ashby host: there's no working Ashby oracle (see `apiDetectors.ts`).
+    'https://jobs.ashbyhq.com/*',
     'https://api.smartrecruiters.com/*',
     'https://*.workable.com/*',
   ],

@@ -99,8 +99,7 @@ describe('httpBackendClient', () => {
   });
 
   it('renders the resume through the binary transport, not the JSON one', async () => {
-    // The signal goes with it: this is the Fill Step's model work, and forwarding it here is what
-    // makes the one route that used to be uncancellable cancellable.
+    // Forwarding the signal is what makes the Fill Step's render cancellable.
     const signal = new AbortController().signal;
     await httpBackendClient.renderResumePdf(profile, tailoredResume, signal);
 
@@ -113,6 +112,10 @@ describe('httpBackendClient', () => {
           phone: profile.phone,
           location: profile.location,
           links: profile.links,
+          summary: profile.summary,
+          projects: profile.projects,
+          certifications: profile.certifications,
+          awards: profile.awards,
           education: profile.education,
           resumePageSize: profile.resumePageSize,
           showRolePrefix: profile.showRolePrefix,
@@ -134,27 +137,15 @@ describe('httpBackendClient', () => {
     });
   });
 
-  it('sends the union of tailoring and drafting fields to the consolidated Analysis Step call', async () => {
-    await httpBackendClient.analyzeApplication('A posting.', profile, []);
+  it('moves an application only out of the stage it is expected in', async () => {
+    vi.mocked(transport.json).mockResolvedValue({ id: 'a b', stage: 'applied' });
+    await httpBackendClient.setApplicationStage('a b', 'applied', 'saved');
 
-    expect(transport.json).toHaveBeenCalledWith('/analyze', expect.anything(), {
-      method: 'POST',
-      body: {
-        jobDescription: 'A posting.',
-        profile: {
-          workExperience: profile.workExperience,
-          education: profile.education,
-          maxBulletsPerRole: profile.maxBulletsPerRole,
-          skills: profile.skills,
-          stories: profile.stories,
-          customAnswers: profile.customAnswers,
-        },
-        questions: [],
-      },
-      signal: undefined,
-      // The one route with a deadline of its own: it chains what were two model calls.
-      timeoutMs: 150_000,
-    });
+    expect(transport.json).toHaveBeenCalledWith(
+      '/applications/a%20b/stage?response=compact',
+      expect.anything(),
+      { method: 'PATCH', body: { stage: 'applied', from: 'saved' } },
+    );
   });
 
   it('encodes the id into the update path', async () => {
@@ -166,6 +157,7 @@ describe('httpBackendClient', () => {
       jobInfo,
       tailoredResume,
       answers: [],
+      resumeProfile: null,
       rawDescription: null,
       extractionVersion: null,
       requirementEvidence: null,
@@ -213,6 +205,7 @@ describe('httpBackendClient', () => {
         roleTitle: 'Engineer',
         stage: 'phone_screen',
         createdAt: '2026-08-18T00:00:00.000Z',
+        appliedAt: '2026-08-18T00:00:00.000Z',
       },
     };
     respondWith(summary);
@@ -231,6 +224,7 @@ describe('httpBackendClient', () => {
         roleTitle: 'Engineer',
         stage: 'applied',
         createdAt: 'now',
+        appliedAt: 'now',
       },
     },
     { count: 1, latest: null },
@@ -242,15 +236,12 @@ describe('httpBackendClient', () => {
     ).rejects.toThrow(/latest must be/);
   });
 
-  it('rejects an analysis whose tailored resume came back without its work experience', async () => {
-    // The failure this whole response-decoding change exists for. A model-written payload used to
-    // be cast to its return type unchecked, so a missing half arrived looking valid, was
-    // checkpointed onto the run, and surfaced two steps later as an empty PDF and a Keyword
-    // Coverage report that evidenced nothing — with nothing pointing back at the response that
-    // caused it.
-    respondWith({ jobInfo, tailoredResume: { skills: ['TypeScript'] }, answers: [] });
+  it('rejects a tailored resume that came back without its work experience', async () => {
+    // A model-written payload with a missing half must fail here. Cast unchecked, it would be
+    // checkpointed onto the run and surface two steps later as an empty PDF.
+    respondWith({ skills: ['TypeScript'] });
 
-    await expect(httpBackendClient.analyzeApplication('a posting', profile, [])).rejects.toThrow();
+    await expect(httpBackendClient.tailorResume(profile, jobInfo)).rejects.toThrow();
   });
 
   it('rejects job info whose requirements came back as prose rather than a list', async () => {
@@ -261,12 +252,10 @@ describe('httpBackendClient', () => {
 
   it('rejects a drafted answer missing the field it belongs to, which nothing downstream could fill', async () => {
     respondWith({
-      jobInfo,
-      tailoredResume,
       answers: [{ question: 'Why us?', answer: 'Because.', sourceStoryIds: [] }],
     });
 
-    await expect(httpBackendClient.analyzeApplication('a posting', profile, [])).rejects.toThrow();
+    await expect(httpBackendClient.answerQuestions(profile, jobInfo, [])).rejects.toThrow();
   });
 
   it('reads an absent profile as null rather than failing on it', async () => {
@@ -320,6 +309,10 @@ describe('httpBackendClient.answerChat', () => {
       body: {
         profile: {
           workExperience: profile.workExperience,
+          summary: profile.summary,
+          projects: profile.projects,
+          certifications: profile.certifications,
+          awards: profile.awards,
           education: profile.education,
           skills: profile.skills,
           stories: profile.stories,
@@ -408,9 +401,13 @@ describe('Profile projections', () => {
       'answerChat',
       () => httpBackendClient.answerChat({ profile: disclosing, question: 'Why?', messages: [] }),
     ],
+    ['tailorResume', () => httpBackendClient.tailorResume(disclosing, jobInfo)],
     [
-      'analyzeApplication',
-      () => httpBackendClient.analyzeApplication('A posting.', disclosing, []),
+      'answerQuestions',
+      () => {
+        vi.mocked(transport.json).mockResolvedValue({ answers: [] });
+        return httpBackendClient.answerQuestions(disclosing, jobInfo, []);
+      },
     ],
   ])('keeps contact details and screening declarations out of %s', async (_name, send) => {
     const sent = await profileSentBy(send);
@@ -468,11 +465,9 @@ describe('withSessionRecovery', () => {
   });
 
   /**
-   * The hazard the wrapped-method list exists to close: `withSessionRecovery` spreads the client,
-   * so a method left off that list is still present and callable — just unwrapped. That is neither
-   * a type error nor a failure in any other test, only a route that 401s where it should have
-   * adopted the dashboard session. The list is checked for exhaustiveness at compile time; this
-   * walks every method at runtime so the guarantee is visible here too.
+   * `withSessionRecovery` spreads the client, so a method left off its wrapped list is still
+   * callable, just without the retry. The list is checked for exhaustiveness at compile time; this
+   * also checks each method at runtime.
    */
   it('routes every method but signIn and signOut through retry, with none left unwrapped', async () => {
     const client = createFakeBackendClient();

@@ -16,6 +16,9 @@ import { notify } from '../lib/messages';
 /** How often an in-progress run is checked on (one message, no storage read). */
 const RUN_CHECK_MS = 15_000;
 
+/** An answer as edited or drafted in the panel. A draft names the Profile entries it drew on. */
+export type AnswerEdit = Omit<QuestionAnswer, 'sourceStoryIds'> & Partial<QuestionAnswer>;
+
 export interface ActiveRun {
   /** The tracked tab, or `null` before Chrome has named one. */
   tabId: number | null;
@@ -50,8 +53,11 @@ export interface ActiveRun {
    * (a save in flight), the edit is dropped and the run re-read.
    */
   edit: (runId: string, edits: RunEdits) => void;
-  /** Rewrites one drafted answer on run `runId`; refused like {@link edit}. */
-  updateAnswer: (runId: string, fieldId: string, answer: string) => void;
+  /**
+   * Sets run `runId`'s answer to one question, adding it when there is none; refused like
+   * {@link edit}. The question counts as well as the field id: the pages of one form can reuse ids.
+   */
+  updateAnswer: (runId: string, answer: AnswerEdit) => void;
   /**
    * Replaces the run's Tailored Resume with the reviewed version (`panel/ResumeReview.tsx`).
    * Refused like {@link edit}.
@@ -116,12 +122,18 @@ export function useActiveRun(enabled: boolean): ActiveRun {
     view.edit(runId, edits);
   }
 
-  function updateAnswer(runId: string, fieldId: string, answer: string) {
-    if (!run) return;
-    const answers: QuestionAnswer[] = run.answers.map((existing) =>
-      existing.fieldId === fieldId ? { ...existing, answer } : existing,
-    );
-    edit(runId, { answers, jobDescription: run.jobDescription });
+  function updateAnswer(runId: string, answer: AnswerEdit) {
+    // The view's own run, not this render's: a draft can arrive after several more keystrokes.
+    const current = view.snapshot().run;
+    if (!current) return;
+    const isSame = ({ fieldId, question }: QuestionAnswer) =>
+      fieldId === answer.fieldId && question === answer.question;
+    const answers = current.answers.some(isSame)
+      ? current.answers.map((existing) =>
+          isSame(existing) ? { ...existing, ...answer } : existing,
+        )
+      : [...current.answers, { sourceStoryIds: [], ...answer }];
+    edit(runId, { answers, jobDescription: current.jobDescription });
   }
 
   function updateTailoredResume(runId: string, tailoredResume: TailoredResume) {

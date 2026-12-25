@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reviewOf, type PipelineRunState, type PipelineStatus } from '.';
+import { PIPELINE_STATUSES, reviewOf, type PipelineRunState, type PipelineStatus } from '.';
 import { pipelineRunFixture } from '../testFixtures';
 
 /** Stored-state convenience for projection tests; production callers must pass reconciled values. */
@@ -107,6 +107,9 @@ describe('reviewOf', () => {
       'analyzing',
       'analyze-error',
       'duplicate',
+      'analyzed',
+      'tailoring',
+      'tailor-error',
       'review',
       'filling',
       'fill-error',
@@ -127,33 +130,21 @@ describe('reviewOf', () => {
       'save-error',
       'saved',
     ];
-    const drops: PipelineStatus[] = ['analyzing', 'analyze-error', 'duplicate'];
+    const drops = PIPELINE_STATUSES.filter((status) => !keeps.includes(status));
 
     for (const status of keeps) expect(reviewStored(run({ status })).canReview).toBe(true);
     for (const status of drops) expect(reviewStored(run({ status })).canReview).toBe(false);
   });
 
   it('gives every status a pill, so a new one cannot silently render a blank header', () => {
-    const statuses: PipelineStatus[] = [
-      'analyzing',
-      'analyze-error',
-      'duplicate',
-      'review',
-      'filling',
-      'fill-error',
-      'filled',
-      'saving',
-      'save-error',
-      'saved',
-    ];
-
-    for (const status of statuses) expect(reviewStored(run({ status })).pill).not.toBeNull();
+    for (const status of PIPELINE_STATUSES)
+      expect(reviewStored(run({ status })).pill).not.toBeNull();
   });
 
   it('follows the status it is given, so the pill agrees with the tab it describes', () => {
-    // The reconciled status — optimistic while one stands, a delivery failure ahead of that. The
-    // pill used to derive itself from the stored run instead, so for the whole gap between a click
-    // and the background's own write it said "Ready to fill" over a body that said "Filling…".
+    // The reconciled status: optimistic while one stands, with a delivery failure ahead of it. Read
+    // from the stored run alone, the pill would say "Ready to fill" over a body that says
+    // "Filling…".
     const stored = run({ status: 'review' });
 
     expect(reviewOf(stored, 'filling', null).pill).toEqual({ label: 'Filling…', tone: 'busy' });
@@ -173,7 +164,7 @@ describe('reviewOf', () => {
     expect(reviewOf(stored, 'saving', null).outcome).toBe('nothing-filled');
   });
   it('raises no notice for a run that has nothing to report yet', () => {
-    for (const status of ['analyzing', 'review', 'filling'] as const) {
+    for (const status of ['analyzing', 'analyzed', 'tailoring', 'review', 'filling'] as const) {
       expect(reviewStored(run({ status })).notices).toEqual([]);
     }
   });
@@ -185,6 +176,7 @@ describe('reviewOf', () => {
       roleTitle: 'Engineer',
       stage: 'rejected' as const,
       createdAt: '2026-01-04T00:00:00.000Z',
+      appliedAt: '2026-01-04T00:00:00.000Z',
       count: 2,
     };
 
@@ -200,8 +192,7 @@ describe('reviewOf', () => {
   });
 
   it('raises no duplicate notice without the application it is about', () => {
-    // The panel used to guard this by hand as `status === 'duplicate' && duplicateOf`. A notice
-    // that cannot exist without its payload makes the second half of that guard structural.
+    // The duplicate notice cannot exist without its payload.
     expect(reviewStored(run({ status: 'duplicate', duplicateOf: null })).notices).toEqual([]);
   });
 
@@ -217,6 +208,35 @@ describe('reviewOf', () => {
         tone: 'error',
         action: 'retry-analysis',
         reason: 'invalid-model-output',
+      },
+    ]);
+  });
+
+  it('offers a failed tailoring its own retry, so the posting is not read again', () => {
+    const failure = { step: 'tailor' as const, kind: 'temporary' as const };
+    expect(reviewStored(run({ status: 'tailor-error', failure })).notices).toEqual([
+      {
+        kind: 'tailor-failed',
+        slot: 'outcome',
+        tone: 'error',
+        action: 'retry-tailor',
+        reason: 'temporary',
+      },
+    ]);
+  });
+
+  it('reports a failed re-analysis beside the result it gave back', () => {
+    // The run is reviewable again, so nothing in its status says the last attempt failed.
+    const failure = { step: 'analysis' as const, kind: 'temporary' as const };
+    const reading = reviewStored(run({ status: 'review', failure }));
+    expect(reading.canReview).toBe(true);
+    expect(reading.notices).toEqual([
+      {
+        kind: 'analyze-failed',
+        slot: 'inline',
+        tone: 'error',
+        action: 'retry-analysis',
+        reason: 'temporary',
       },
     ]);
   });
@@ -416,6 +436,9 @@ describe('reviewOf', () => {
       'analyzing',
       'analyze-error',
       'duplicate',
+      'analyzed',
+      'tailoring',
+      'tailor-error',
       'review',
       'filling',
       'fill-error',

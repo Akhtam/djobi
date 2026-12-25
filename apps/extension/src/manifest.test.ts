@@ -29,9 +29,10 @@ describe('manifest', () => {
     expect(manifest.host_permissions).toContain('https://boards-api.greenhouse.io/*');
     expect(manifest.host_permissions).toContain('https://api.smartrecruiters.com/*');
     expect(manifest.host_permissions).toContain('https://*.workable.com/*');
+    expect(manifest.host_permissions).toContain('https://jobs.ashbyhq.com/*');
   });
 
-  it('grants no host that no oracle calls — the Ashby host outlived the oracle that used it', () => {
+  it("grants no host that no oracle calls, such as Ashby's employer API", () => {
     expect(manifest.host_permissions).not.toContain('https://api.ashbyhq.com/*');
   });
 

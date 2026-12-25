@@ -1,12 +1,20 @@
 /**
  * Content script on every page. Watches for a job application form and reports it as it changes
  * (`detect.ts`); answers `SCRAPE_JOB_DESCRIPTION`, `SCAN_PAGE` and `FILL_FORM`; shows the saved
- * toast; and, after a fill, watches for the candidate's own submit.
+ * toast; and, after a fill, watches for the candidate's own submit and the site confirming it.
  */
-import { notify, type ContentCommandMessage, type JobPageData } from '../lib/messages';
+import {
+  notify,
+  type ContentCommandMessage,
+  type JobPageData,
+  type ReportConfirmationMessage,
+  type ReportSubmissionMessage,
+} from '../lib/messages';
 import { detectFields } from './detectFields';
-import { watchForJobApplicationPage } from './detect';
+import { isJobApplicationPage, watchForJobApplicationPage } from './detect';
 import { fillPage } from './fillForm';
+import { readAnswers } from './readAnswers';
+import { watchForConfirmation } from './submissionConfirmation';
 import { armSubmitWatch } from './submitWatch';
 import { showSavedToast } from './savedToast';
 import { extractJobDescriptionWhenReady } from './extractJobDescription';
@@ -19,7 +27,7 @@ function scan(): JobPageData {
 }
 
 /**
- * The last payload sent, so unrelated DOM changes don't re-send an identical report — each report
+ * The last report sent (route and fields), so unrelated DOM changes don't re-send an identical report — each report
  * bumps the frame's revision and would cancel in-flight API enrichment.
  */
 let lastReported: string | null = null;
@@ -39,7 +47,9 @@ function report(): void {
   if (orphaned) return;
 
   const data = scan();
-  const payload = JSON.stringify(data);
+  // The route is part of what was reported: the worker drops a form when the tab moves to another
+  // job, and two postings on one board often have identical forms.
+  const payload = JSON.stringify([window.location.href, data]);
   if (payload === lastReported) return;
 
   try {
@@ -60,36 +70,108 @@ stopWatching = watchForJobApplicationPage(document, report);
 if (orphaned) stopWatching();
 
 /**
- * The previous fill's submission watcher. A re-fill re-arms it, and a new run must not leave one
- * reporting the old run's id.
+ * Back/forward can restore this document from Chrome's cache with this script still running. The
+ * worker dropped the form when the tab left it, so it's reported again even though nothing changed.
  */
+function reportRestoredPage(event: PageTransitionEvent): void {
+  if (!event.persisted) return;
+  lastReported = null;
+  if (isJobApplicationPage(document)) report();
+}
+window.addEventListener('pageshow', reportRestoredPage);
+
+/** Set by the last fill; a re-fill or a new run replaces it rather than reporting beside it. */
 let stopSubmitWatch: (() => void) | null = null;
+let stopConfirmationWatch: (() => void) | null = null;
 
 /**
- * Tears down the page watcher — for tests, since this module is a singleton over a shared jsdom
+ * Tears down the page watchers — for tests, since this module is a singleton over a shared jsdom
  * `document`.
  */
 export function stopReporting(): void {
   stopWatching?.();
+  window.removeEventListener('pageshow', reportRestoredPage);
   stopSubmitWatch?.();
   stopSubmitWatch = null;
+  stopConfirmationWatch?.();
+  stopConfirmationWatch = null;
 }
 
 /**
- * Watches for the candidate submitting the form we filled and reports it once, fire-and-forget (the
- * submit usually navigates away). The worker's Save Step is `cancellation: 'none'` for the same
- * reason.
+ * Left in the site's own `sessionStorage` when a form is submitted, so the page that opens next in
+ * this tab knows to look for a confirmation. No other page is read for one.
  */
-function watchForSubmission(runId: string): void {
-  stopSubmitWatch?.();
-  stopSubmitWatch = armSubmitWatch(document, () => {
-    stopSubmitWatch = null;
-    try {
-      notify({ type: 'REPORT_SUBMISSION', runId });
-    } catch {
-      // Orphaned: nobody to tell, and `report()` already warned once.
-    }
+const SUBMITTED_AT = 'djobi-submitted-at';
+/** How long the next page may take to open. */
+const NEXT_PAGE_WITHIN_MS = 60_000;
+
+/** `sessionStorage` is refused in some sandboxed frames; then only this document is watched. */
+function rememberSubmission(at: number | null): void {
+  try {
+    if (at === null) sessionStorage.removeItem(SUBMITTED_AT);
+    else sessionStorage.setItem(SUBMITTED_AT, String(at));
+  } catch {
+    // Nothing to remember with; the candidate can still confirm in the panel.
+  }
+}
+
+function submittedJustNow(): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(SUBMITTED_AT) ?? NaN);
+    return Date.now() - at < NEXT_PAGE_WITHIN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Sends a report nobody waits for: the page is usually about to go away. */
+function tell(message: ReportSubmissionMessage | ReportConfirmationMessage): void {
+  try {
+    notify(message);
+  } catch {
+    // Orphaned: nobody to tell, and `report()` already warned once.
+  }
+}
+
+function awaitConfirmation(onForm: boolean): void {
+  stopConfirmationWatch?.();
+  stopConfirmationWatch = watchForConfirmation(document, onForm, () => {
+    rememberSubmission(null);
+    tell({ type: 'REPORT_CONFIRMATION' });
   });
+}
+
+if (submittedJustNow()) awaitConfirmation(false);
+
+/**
+ * How long after a submission another one is a new attempt. One press fires a click and then the
+ * form's own `submit` event.
+ */
+const NEW_ATTEMPT_MS = 1_000;
+
+/**
+ * Watches for the candidate submitting the form we filled, and reports each attempt: the site may
+ * reject the first one. The page is read at that moment, for what they changed on it by hand.
+ */
+function watchForSubmission(runId: string, filledIds: ReadonlySet<string>): void {
+  let rearmId: ReturnType<typeof setTimeout> | undefined;
+
+  function arm(): void {
+    const disarm = armSubmitWatch(document, () => {
+      const { fields } = scan();
+      tell({ type: 'REPORT_SUBMISSION', runId, answers: readAnswers(document, fields, filledIds) });
+      rememberSubmission(Date.now());
+      awaitConfirmation(true);
+      rearmId = setTimeout(arm, NEW_ATTEMPT_MS);
+    });
+    stopSubmitWatch = () => {
+      clearTimeout(rearmId);
+      disarm();
+    };
+  }
+
+  stopSubmitWatch?.();
+  arm();
 }
 
 chrome.runtime.onMessage.addListener(
@@ -112,7 +194,7 @@ chrome.runtime.onMessage.addListener(
     }
 
     if (message.type === 'SHOW_SAVED_TOAST') {
-      showSavedToast(document, { company: message.company, roleTitle: message.roleTitle });
+      showSavedToast(document, message);
       return false;
     }
 
@@ -131,8 +213,9 @@ chrome.runtime.onMessage.addListener(
     const { runId } = message;
     void pending.then((result) => {
       // Armed from the fill's own result, in the frame that owns the form: this frame filled it, so
-      // this frame is the one whose submission means the run went out.
-      watchForSubmission(runId);
+      // this frame is the one whose submission means the run went out. Quick Fill names no run, so
+      // there is nothing its submission would save.
+      if (runId) watchForSubmission(runId, new Set(result.filledFieldIds));
       sendResponse(result);
     });
 

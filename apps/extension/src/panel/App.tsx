@@ -92,17 +92,53 @@ export function App({ client }: { client: BackendClient }) {
     that merely expired already takes.
   */
   function handleSignOut() {
-    void client.signOut().then(loadProfile);
+    void client.signOut().then(() => {
+      setProfile(null);
+      loadProfile();
+    });
   }
 
   useEffect(() => {
     loadProfile();
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a counter, not a DOM node
       ++profileRequestRef.current;
     };
     // Profile bootstrap runs once; retries are explicit user actions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The Profile is edited on another page (the options page, the dashboard), so coming back here is
+  // when it may have changed. Silent: what is on screen stays unless there is something newer, which
+  // is also how the signed-out and no-profile screens clear by themselves.
+  useEffect(() => {
+    if (!profileLoaded) return;
+
+    function refreshProfile() {
+      if (document.visibilityState === 'hidden') return;
+      const requestToken = ++profileRequestRef.current;
+      void client.getProfile().then(
+        (fresh) => {
+          if (requestToken !== profileRequestRef.current) return;
+          setProfile((current) =>
+            JSON.stringify(current) === JSON.stringify(fresh) ? current : fresh,
+          );
+          setProfileError(null);
+        },
+        // What is loaded still works, and a screen already naming a problem keeps naming it.
+        () => undefined,
+      );
+    }
+
+    window.addEventListener('focus', refreshProfile);
+    document.addEventListener('visibilitychange', refreshProfile);
+    chrome.tabs.onActivated.addListener(refreshProfile);
+    return () => {
+      window.removeEventListener('focus', refreshProfile);
+      document.removeEventListener('visibilitychange', refreshProfile);
+      chrome.tabs.onActivated.removeListener(refreshProfile);
+    };
+  }, [client, profileLoaded]);
 
   /**
    * Hands one drafted answer to the Ask Tab. The Autofill Tab decides which answers qualify
@@ -149,14 +185,9 @@ export function App({ client }: { client: BackendClient }) {
       )}
 
       {/*
-        Distinct from `profile-error` below: a 401 that survived `withSessionRecovery`'s own
-        adopt-and-retry means there really is nothing to sign in with here — not this browser's
-        dashboard session (there may be none open, or its cookie may not be reachable from this
-        extension — see `sharedSessionCookie.ts`) and not a token of the extension's own. That's
-        "go sign in," never "the backend is unreachable," so it gets its own copy and its own
-        primary action rather than sharing profile-error's backend-focused one. The options page is
-        where sign-in actually lives (`options/App.tsx`'s own `Login`) — the panel has no sign-in
-        form of its own to render here.
+        Not `profile-error`: a 401 that survived `withSessionRecovery` means there is no session to
+        use, so the advice is to sign in, not to check the backend. Sign-in lives on the options
+        page; the panel has no form for it.
       */}
       {bootstrap === 'unauthorized' && (
         <div className="panel-body">
@@ -245,10 +276,9 @@ export function App({ client }: { client: BackendClient }) {
           </nav>
 
           {/*
-            Every pane stays mounted and is hidden rather than unmounted. Extracting a posting on the
-            Log tab is a model call, and an Ask thread is a conversation; switching to Autofill to
-            glance at the run used to throw either away — the panel's promise is that nothing in
-            flight is lost by looking somewhere else.
+            Every pane stays mounted and is hidden instead: an extraction on the Log tab is a model
+            call and an Ask thread is a conversation, and looking at another tab must not lose
+            either.
           */}
           <div className="panel-body" hidden={tab !== 'log'}>
             <LogApplication client={client} profile={profile} activeTabUrl={activeRun.tabUrl} />
@@ -270,6 +300,7 @@ export function App({ client }: { client: BackendClient }) {
             profile={profile}
             activeRun={activeRun}
             onRefineAnswer={refineAnswer}
+            onProfileSaved={setProfile}
             hidden={tab !== 'autofill'}
           />
         </>

@@ -92,8 +92,7 @@ describe("a live Greenhouse posting's application form", () => {
 
     expect(find(fields, 'preferred gender pronouns').category).toBe('question');
     expect(find(fields, "state the Brex employee's name").category).toBe('question');
-    // Required, and previously `unknown` — so it was never drafted and the form could not be
-    // completed without the candidate noticing the gap themselves.
+    // Required, so it must classify as a question; `unknown` is never drafted.
     expect(find(fields, 'worked, at Capital One').category).toBe('question');
   });
 

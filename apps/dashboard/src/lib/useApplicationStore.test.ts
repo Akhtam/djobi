@@ -29,6 +29,8 @@ function deferred<T>() {
 function client(overrides: Partial<DashboardClient> = {}): DashboardClient {
   return {
     listApplications: () => Promise.resolve([structuredClone(application)]),
+    getPostingText: () => Promise.resolve(null),
+    getSentResume: () => Promise.resolve(null),
     extractJob: () => Promise.resolve(structuredClone(application.jobInfo)),
     createApplication: () => Promise.resolve(structuredClone(application)),
     findApplicationDuplicates: () => Promise.resolve({ count: 0, latest: null }),
@@ -171,6 +173,132 @@ describe('useApplicationStore', () => {
     });
 
     expect(store.current.applications[0]!.stage).toBe('onsite');
+  });
+
+  /**
+   * What was on screen before a failed write may itself be a guess the server never accepted, so a
+   * rollback goes to the last Stage the server confirmed.
+   */
+  describe('rolling back quick Stage changes', () => {
+    /** Clicks through `stages` before any write answers, then lets each succeed or fail in turn. */
+    async function clickThrough(...stages: [ApplicationStage, 'lands' | 'fails'][]) {
+      const outcome = new Map(stages);
+      const store = await loadedStore(
+        client({
+          updateStage: (id, stage) =>
+            outcome.get(stage) === 'lands'
+              ? Promise.resolve({ id, stage })
+              : Promise.reject(new Error('Backend unreachable')),
+        }),
+      );
+      const writes: Promise<boolean>[] = [];
+      for (const [stage] of stages)
+        act(() => void writes.push(store.current.updateStage('app-1', stage)));
+      await act(async () => void (await Promise.all(writes)));
+      return store;
+    }
+
+    it.each<[string, [ApplicationStage, 'lands' | 'fails'][], ApplicationStage]>([
+      [
+        'both fail',
+        [
+          ['phone_screen', 'fails'],
+          ['onsite', 'fails'],
+        ],
+        'applied',
+      ],
+      [
+        'only the first lands',
+        [
+          ['phone_screen', 'lands'],
+          ['onsite', 'fails'],
+        ],
+        'phone_screen',
+      ],
+      [
+        'only the last lands',
+        [
+          ['phone_screen', 'fails'],
+          ['onsite', 'lands'],
+        ],
+        'onsite',
+      ],
+      [
+        'the middle of three lands',
+        [
+          ['phone_screen', 'fails'],
+          ['onsite', 'lands'],
+          ['offer', 'fails'],
+        ],
+        'onsite',
+      ],
+      [
+        'all three fail',
+        [
+          ['phone_screen', 'fails'],
+          ['onsite', 'fails'],
+          ['offer', 'fails'],
+        ],
+        'applied',
+      ],
+    ])('shows what the server holds when %s', async (_case, stages, expected) => {
+      const store = await clickThrough(...stages);
+
+      expect(store.current.applications[0]!.stage).toBe(expected);
+      const lastFailed = stages.at(-1)![1] === 'fails';
+      expect(store.current.writeError).toBe(lastFailed ? 'Backend unreachable' : null);
+    });
+
+    it('goes back to a Stage confirmed by an earlier, finished change', async () => {
+      const updateStage = vi
+        .fn<DashboardClient['updateStage']>()
+        .mockImplementationOnce((id, stage) => Promise.resolve({ id, stage }))
+        .mockRejectedValue(new Error('Backend unreachable'));
+      const store = await loadedStore(client({ updateStage }));
+      await act(async () => void (await store.current.updateStage('app-1', 'phone_screen')));
+
+      await act(async () => void (await store.current.updateStage('app-1', 'offer')));
+
+      expect(store.current.applications[0]!.stage).toBe('phone_screen');
+    });
+
+    it('goes back to what a reload brought, not to what was confirmed before it', async () => {
+      const updateStage = vi
+        .fn<DashboardClient['updateStage']>()
+        .mockImplementationOnce((id, stage) => Promise.resolve({ id, stage }))
+        .mockRejectedValue(new Error('Backend unreachable'));
+      const listApplications = vi
+        .fn<DashboardClient['listApplications']>()
+        .mockResolvedValueOnce([structuredClone(application)])
+        .mockResolvedValue([{ ...structuredClone(application), stage: 'rejected' }]);
+      const store = await loadedStore(client({ updateStage, listApplications }));
+      await act(async () => void (await store.current.updateStage('app-1', 'phone_screen')));
+      act(() => store.current.reload());
+      await waitFor(() => expect(store.current.applications[0]!.stage).toBe('rejected'));
+
+      await act(async () => void (await store.current.updateStage('app-1', 'offer')));
+
+      expect(store.current.applications[0]!.stage).toBe('rejected');
+    });
+
+    it("keeps each Application's confirmed Stage to itself", async () => {
+      const second = { ...structuredClone(application), id: 'app-2', stage: 'offer' as const };
+      const store = await loadedStore(
+        client({
+          listApplications: () => Promise.resolve([structuredClone(application), second]),
+          updateStage: () => Promise.reject(new Error('Backend unreachable')),
+        }),
+      );
+
+      await act(async () => {
+        await Promise.all([
+          store.current.updateStage('app-1', 'onsite'),
+          store.current.updateStage('app-2', 'rejected'),
+        ]);
+      });
+
+      expect(store.current.applications.map((a) => a.stage)).toEqual(['applied', 'offer']);
+    });
   });
 
   it("appends a Note and replaces it with the server's record", async () => {

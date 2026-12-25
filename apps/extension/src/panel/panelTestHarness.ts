@@ -22,10 +22,13 @@ import {
 import { fakeChrome } from '../lib/fakeChrome';
 import { jobInfo, profile, tailoredResume } from '../lib/testFixtures';
 import { type FakeSessionStorage } from '../lib/fakeSessionStorage';
-import { TypedMessageEnvelopeSchema } from '../lib/messages';
+import {
+  typedMessageEnvelope,
+  TypedMessageEnvelopeSchema,
+  type TypedMessage,
+} from '../lib/messages';
 import type { DuplicateApplication } from '../lib/run';
 import { reportDetectedPage } from '../lib/tabStore/detectedPage';
-import { getPipelineRun } from '../lib/tabStore/pipelineRun';
 
 /** Re-exported so a panel test reaches for one module rather than two. */
 export { jobInfo, profile, tailoredResume };
@@ -77,7 +80,7 @@ export const jobPageData = {
   fields: [questionField, emailField, nameField],
 };
 
-/** The posting a test pastes in — the Analysis Step's only input now that nothing is scraped. */
+/** The posting a test pastes in, the Analysis Step's only input. */
 export const JOB_DESCRIPTION = 'Senior Engineer at Acme, building the platform team.';
 
 export interface StubOptions {
@@ -93,6 +96,11 @@ export interface StubOptions {
   sessionStorage?: FakeSessionStorage;
   /** Message to fail successive Analysis Steps with, `null` for success. The last entry repeats. */
   analysisFailures?: (string | Error | null)[];
+  /** Same for the Tailor Step. */
+  tailorFailures?: (string | Error | null)[];
+  /** Answers the Analysis or Tailor Step when a test likes, for one still in flight. */
+  extractJob?: () => Promise<JobInfo>;
+  tailorResume?: () => Promise<TailoredResume>;
   /** Same idea for the explicit Save Application action. */
   saveFailures?: (string | Error | null)[];
   /** Fail successive START-message deliveries before the service worker receives them. */
@@ -154,6 +162,7 @@ export function panelRawClient(): BackendClient {
 export async function stubChrome(options: StubOptions) {
   let profileCallIndex = 0;
   let analysisCallIndex = 0;
+  let tailorCallIndex = 0;
   let fillCallIndex = 0;
   let dispatchCallIndex = 0;
   // Created up front, not when the Fill Step reaches it: a test clicks and then releases within the
@@ -175,19 +184,39 @@ export async function stubChrome(options: StubOptions) {
     }),
     answerChat: () => Promise.resolve(options.chatReply ?? { reply: 'Here you go.' }),
     ...(options.renderResumePdf ? { renderResumePdf: options.renderResumePdf } : {}),
-    extractJob: () => Promise.resolve(jobInfo),
-    analyzeApplication: () => {
+    extractJob: vi.fn(() => {
       const failure = nth(options.analysisFailures, analysisCallIndex++);
       return failure
         ? Promise.reject(typeof failure === 'string' ? new Error(failure) : failure)
-        : Promise.resolve({ jobInfo, tailoredResume, answers });
-    },
-    saveApplication: () => {
+        : (options.extractJob?.() ?? Promise.resolve(jobInfo));
+    }),
+    tailorResume: vi.fn(() => {
+      const failure = nth(options.tailorFailures, tailorCallIndex++);
+      return failure
+        ? Promise.reject(typeof failure === 'string' ? new Error(failure) : failure)
+        : (options.tailorResume?.() ?? Promise.resolve(tailoredResume));
+    }),
+    answerQuestions: vi.fn<BackendClient['answerQuestions']>((_profile, _jobInfo, questions) =>
+      Promise.resolve(
+        questions.map(({ fieldId, question }) => ({
+          fieldId,
+          question,
+          answer: 'Draft answer.',
+          sourceStoryIds: [],
+        })),
+      ),
+    ),
+    saveProfile: vi.fn((next) => {
+      options.profile = next;
+      return Promise.resolve(next);
+    }),
+    setApplicationStage: vi.fn((id, stage) => Promise.resolve({ id, stage })),
+    saveApplication: vi.fn(() => {
       const failure = nth(options.saveFailures, fillCallIndex++);
       return failure
         ? Promise.reject(typeof failure === 'string' ? new Error(failure) : failure)
         : Promise.resolve({ id: 'application-1' });
-    },
+    }),
     findApplicationDuplicates: () => {
       const existing = options.existingApplications ?? [];
       const latest = existing[0];
@@ -272,6 +301,13 @@ export async function stubChrome(options: StubOptions) {
     knowTab: chrome.knowTab,
     sessionStorage: chrome.storage,
     resolveFill: releaseFill,
+    /** Sends what the content script of this tab would. */
+    reportFromPage: (message: TypedMessage) =>
+      listener(
+        typedMessageEnvelope(message),
+        { tab: { id: options.tabId ?? 1 } } as chrome.runtime.MessageSender,
+        () => undefined,
+      ),
     setCookie: chrome.setCookie,
   };
 }
@@ -284,6 +320,16 @@ export async function clickAnalyze(jobDescription = JOB_DESCRIPTION) {
   const textarea = await screen.findByPlaceholderText(/paste the job description/i);
   fireEvent.change(textarea, { target: { value: jobDescription } });
   fireEvent.click(await screen.findByRole('button', { name: 'Analyze' }));
+}
+
+/** {@link clickAnalyze}, then accepts the job: on to the resume and answers to review. */
+export async function analyzeAndTailor(jobDescription = JOB_DESCRIPTION) {
+  await clickAnalyze(jobDescription);
+  await clickTailor();
+}
+
+export async function clickTailor() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Tailor resume and draft answers' }));
 }
 
 /**

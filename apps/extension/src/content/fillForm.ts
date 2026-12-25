@@ -1,8 +1,8 @@
 import { containsLabel, labelsMatch, type DetectedField } from '@djobi/shared';
 import { autofillSource } from '../lib/fieldDisposition';
 import type { FillFormResult } from '../lib/messages';
-import { resolveChoice, resolveField } from './detectedFieldDom';
-import { collapseWhitespace, isInstanceOf } from './pageSignals';
+import { choiceLabel, listboxFor, resolveChoice, resolveField } from './detectedFieldDom';
+import { collapseWhitespace, fieldWrappers, isInstanceOf } from './pageSignals';
 
 /**
  * Writes `value` through the *prototype's* `value` setter. React tracks a controlled input with an
@@ -133,6 +133,12 @@ type FillVerifier = () => boolean;
 /** A fill that could not even be attempted (no element, no matching option) — never verifies. */
 const FAILED: FillVerifier = () => false;
 
+/**
+ * Like {@link FAILED}, but settled: the widget showed its choices and this answer isn't one, so a
+ * retry could only wait for the same result again.
+ */
+const NO_SUCH_CHOICE: FillVerifier = () => false;
+
 /** Page structure, never one field's widget — the hard stop for {@link widgetRegion}'s walk. */
 const STRUCTURAL_TAGS = new Set(['BODY', 'FORM', 'FIELDSET', 'MAIN', 'SECTION', 'ARTICLE']);
 
@@ -247,7 +253,7 @@ function activateChoice(el: HTMLElement, mode: FillMode): void {
  * Whether a choice reads as selected: `checked`, `aria-checked` or `aria-pressed`. An ignored click
  * changes none, so this is a real check.
  */
-function isChosen(el: HTMLElement): boolean {
+export function isChosen(el: HTMLElement): boolean {
   if (isInstanceOf(el, 'HTMLInputElement')) return el.checked;
   return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
 }
@@ -277,17 +283,87 @@ const DEFAULT_FILL_OPTIONS = {
 
 type ResolvedFillOptions = Required<FillOptions>;
 
-/** Polls `find` until it returns something or the budget runs out. */
-async function waitForOption(
-  find: () => HTMLElement | undefined,
+/** Looks a menu must read the same for before its choices are taken as final. */
+const SETTLED_LOOKS = 5;
+
+/** Looks to give a menu that hasn't reacted at all, where only a press could have opened it. */
+const UNOPENED_LOOKS = 6;
+
+/** What a menu says when a search matched nothing (react-select, downshift, MUI). */
+const EMPTY_MENU = /\bno (?:options|results|matches)\b/i;
+
+/**
+ * The looks a retry pass has left to spend on menus, shared by the whole form. The first pass gives
+ * every combobox its full wait; without a shared limit each hopeless one would cost that twice.
+ */
+interface RetryBudget {
+  looks: number;
+}
+
+/**
+ * What `trigger`'s own menu finally offers, as text to compare between looks — or `undefined` while
+ * that can't be known: no listbox of its own, still loading, or options a search may yet replace.
+ */
+function settledMenu(doc: Document, trigger: Element): string | undefined {
+  const listbox = listboxFor(doc, trigger);
+  if (!listbox || listbox.getAttribute('aria-busy') === 'true') return undefined;
+
+  const text = collapseWhitespace(listbox.textContent ?? '');
+  if (listbox.querySelector('[role="option"]')) return isSearchable(trigger) ? undefined : text;
+  return EMPTY_MENU.test(text) ? text : undefined;
+}
+
+/** Whether pressing `trigger` had any visible effect. */
+function hasOpened(doc: Document, trigger: Element): boolean {
+  return (
+    trigger.getAttribute('aria-expanded') === 'true' ||
+    doc.querySelector('[role="option"]') !== null
+  );
+}
+
+/**
+ * Looks for the option `value` names until it appears, the menu settles without it, or the wait
+ * runs out. `settled` means looking again can't help.
+ */
+async function waitForChoice(
+  doc: Document,
+  field: DetectedField,
+  trigger: Element,
+  value: string,
   options: ResolvedFillOptions,
-): Promise<HTMLElement | undefined> {
-  for (let attempt = 0; attempt < options.optionWaitAttempts; attempt++) {
-    const found = find();
-    if (found) return found;
+  mode: FillMode,
+  budget: RetryBudget,
+): Promise<{ match: HTMLElement } | { match: null; settled: boolean }> {
+  const allowed =
+    mode === 'first'
+      ? options.optionWaitAttempts
+      : Math.min(options.optionWaitAttempts, Math.max(budget.looks, UNOPENED_LOOKS));
+  let lastMenu: string | undefined;
+  let sameLooks = 0;
+
+  for (let look = 0; ; look++) {
+    // Re-asked each look: recorded and live options may both arrive late, and `resolveChoice` knows
+    // which of them this field may claim.
+    const choice = resolveChoice(doc, field, value);
+    if (choice.ok) return { match: choice.element };
+    if (choice.reason === 'ambiguous-answer') return { match: null, settled: true };
+
+    const menu = settledMenu(doc, trigger);
+    sameLooks = menu !== undefined && menu === lastMenu ? sameLooks + 1 : 0;
+    lastMenu = menu;
+    const settled = sameLooks >= SETTLED_LOOKS;
+    // An empty search result may still be replaced by the network's answer, so it gets the full wait.
+    if (settled && !isSearchable(trigger)) return { match: null, settled };
+
+    // A searchable field may be waiting on the network with nothing to show for it yet, so only one
+    // that a press alone should have opened is given up on early. The retry tries the keyboard.
+    const unresponsive = mode === 'first' && !isSearchable(trigger) && look >= UNOPENED_LOOKS;
+    if (look >= allowed || (unresponsive && !hasOpened(doc, trigger)))
+      return { match: null, settled };
+
+    if (mode === 'retry') budget.looks--;
     await new Promise((resolve) => setTimeout(resolve, options.optionWaitIntervalMs));
   }
-  return find();
 }
 
 /**
@@ -356,6 +432,7 @@ async function fillCombobox(
   value: string,
   options: ResolvedFillOptions,
   mode: FillMode,
+  budget: RetryBudget,
 ): Promise<FillVerifier> {
   const trigger = resolveField(doc, field);
   if (!trigger) return FAILED;
@@ -378,19 +455,19 @@ async function fillCombobox(
     dispatchInput(trigger, value);
   }
 
-  // Re-ask `resolveChoice` each poll: both recorded and live options may arrive late, and it knows
-  // which this field may claim.
-  const match = await waitForOption(() => {
-    const choice = resolveChoice(doc, field, value);
-    return choice.ok ? choice.element : undefined;
-  }, options);
-
-  if (!match) {
+  const found = await waitForChoice(doc, field, trigger, value, options, mode, budget);
+  if (!found.match) {
     if (searchable) abandonSearch(trigger);
-    return FAILED;
+    // Left open, this menu could answer the next field, and the retry's press would close it.
+    else if (trigger.getAttribute('aria-expanded') === 'true') pressKey(trigger, 'Escape');
+    return found.settled ? NO_SUCH_CHOICE : FAILED;
   }
+  const { match } = found;
 
-  const verify = () => comboboxHolds(trigger, value);
+  // As the site words it, which for a place may not be how the answer does. Read before the press,
+  // which unmounts the option.
+  const chosen = choiceLabel(doc, match) || value;
+  const verify = () => comboboxHolds(trigger, chosen);
 
   // Keyboard first on retry (the press already failed); `chooseByKeyboard` declines rather than
   // guessing, so the press remains the fallback.
@@ -408,7 +485,8 @@ async function fillCombobox(
  * Every write returns a {@link FillVerifier}; after `settleMs` only fields that still hold their
  * value count as filled, so the panel can name the fields to fix. Fields that fail are retried once
  * with {@link FillMode} `'retry'` (trusted typing, keyboard menu navigation, full mouse sequences);
- * only those failing twice are reported unfilled. A clean form pays for one settle.
+ * only those failing twice are reported unfilled. A field whose own menu showed it has no such choice
+ * isn't retried, and retries share one menu wait. A clean form pays for one settle.
  */
 export async function fillForm(
   doc: Document,
@@ -420,16 +498,19 @@ export async function fillForm(
   const requested = fields.filter((field) => values[field.id] !== undefined);
   if (requested.length === 0) return [];
 
-  const filled = await runPass(doc, requested, values, options, 'first');
-  const unverified = requested.filter((field) => !filled.includes(field.id));
-  if (unverified.length === 0 || !options.retryUnverified) return filled;
+  const first = await runPass(doc, requested, values, options, 'first');
+  const unverified = requested.filter(
+    (field) => !first.filled.includes(field.id) && !first.settled.has(field.id),
+  );
+  if (unverified.length === 0 || !options.retryUnverified) return first.filled;
 
-  return [...filled, ...(await runPass(doc, unverified, values, options, 'retry'))];
+  const retry = await runPass(doc, unverified, values, options, 'retry');
+  return [...first.filled, ...retry.filled];
 }
 
 /**
- * One sweep: fill, settle, return the ids that verified. Synchronous widgets are written
- * synchronously; only comboboxes are awaited.
+ * One sweep: fill, settle, return the ids that verified, and those with no such choice to retry.
+ * Synchronous widgets are written synchronously; only comboboxes are awaited.
  */
 async function runPass(
   doc: Document,
@@ -437,7 +518,8 @@ async function runPass(
   values: Record<string, string>,
   options: ResolvedFillOptions,
   mode: FillMode,
-): Promise<string[]> {
+): Promise<{ filled: string[]; settled: Set<string> }> {
+  const budget: RetryBudget = { looks: options.optionWaitAttempts };
   const verifiers: Array<[string, FillVerifier]> = [];
 
   for (const field of fields) {
@@ -445,7 +527,7 @@ async function runPass(
     if (value === undefined) continue;
 
     if (field.elementRole === 'combobox') {
-      verifiers.push([field.id, await fillCombobox(doc, field, value, options, mode)]);
+      verifiers.push([field.id, await fillCombobox(doc, field, value, options, mode, budget)]);
       continue;
     }
 
@@ -470,18 +552,49 @@ async function runPass(
   }
 
   await new Promise((resolve) => setTimeout(resolve, options.settleMs));
-  return verifiers.filter(([, verify]) => verify()).map(([id]) => id);
+  return {
+    filled: verifiers.filter(([, verify]) => verify()).map(([id]) => id),
+    settled: new Set(verifiers.filter(([, verify]) => verify === NO_SUCH_CHOICE).map(([id]) => id)),
+  };
+}
+
+/**
+ * The part of the page an upload widget renders itself into: the widest wrapper holding only
+ * `input`, short of page structure.
+ */
+function uploadRegion(input: HTMLInputElement): Element {
+  let region: Element = input.parentElement ?? input;
+  for (const wrapper of fieldWrappers(input.ownerDocument, input)) {
+    if (STRUCTURAL_TAGS.has(wrapper.tagName)) break;
+    region = wrapper;
+  }
+  return region;
 }
 
 /**
  * Attaches `file` to an `<input type="file">` by assigning a real `DataTransfer`-built `FileList`
  * (spec-sanctioned; the shim below is for jsdom only), using the input's own realm's constructor.
  *
- * `change` fires first; a drag-and-drop sequence with a real `DataTransfer` follows only as a
- * fallback. Order matters for react-dropzone (Ashby), which accepts either but mishandles a drop
- * without real `items`.
+ * `change` fires first; a drag-and-drop sequence with a real `DataTransfer` follows only if the
+ * widget didn't visibly react within `settleMs` — a widget handling both would otherwise receive
+ * the file twice. react-dropzone (Ashby) accepts either but mishandles a drop without real `items`.
+ *
+ * @returns Whether the page has the file: the input still holds it, or the widget now names it
+ *   (some empty the input once they've taken the file).
  */
-export function attachResumeFile(input: HTMLInputElement, file: File): void {
+export async function attachResumeFile(
+  input: HTMLInputElement,
+  file: File,
+  settleMs: number = DEFAULT_FILL_OPTIONS.settleMs,
+): Promise<boolean> {
+  const region = uploadRegion(input);
+  let reacted = false;
+  // Not attributes: focus and hover styling change those without the file having been taken.
+  const observer = new MutationObserver(() => {
+    reacted = true;
+  });
+  observer.observe(region, { childList: true, characterData: true, subtree: true });
+
   let dataTransfer: DataTransfer | { files: unknown; items: unknown; types: string[] };
   const RealmDataTransfer = input.ownerDocument.defaultView?.DataTransfer;
 
@@ -504,13 +617,21 @@ export function attachResumeFile(input: HTMLInputElement, file: File): void {
 
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
+  await new Promise((resolve) => setTimeout(resolve, settleMs));
+  observer.disconnect();
+
   // Some ATS upload widgets are drop-target wrappers that only listen for drag/drop, never
   // `change`. The events bubble, so dispatching at the input reaches an ancestor dropzone too.
-  for (const type of ['dragenter', 'dragover', 'drop']) {
-    const event = new Event(type, { bubbles: true, cancelable: true });
-    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
-    input.dispatchEvent(event);
+  if (!reacted && input.isConnected) {
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      input.dispatchEvent(event);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
+
+  return (input.files?.length ?? 0) > 0 || containsLabel(region.textContent ?? '', file.name);
 }
 
 /** Whether this frame owns any field in the fill command. Must remain synchronous for messaging. */
@@ -532,16 +653,15 @@ async function fillOwnedPage(
   let resumeAttached = false;
 
   if (resumeFile) {
-    // Some ATS platforms render an unlabeled decoy alongside the validated upload. Required wins;
-    // field order is only the tie-break between equally eligible inputs.
-    const isResume = (field: DetectedField) => autofillSource(field.category) === 'resume';
+    // Ashby renders an unlabeled "Autofill from resume" upload ahead of the real one. Required wins,
+    // then labeled; field order only breaks ties.
+    const uploads = fields.filter((field) => autofillSource(field.category) === 'resume');
     const uploadField =
-      fields.find((field) => isResume(field) && field.required) ?? fields.find(isResume);
+      uploads.find((field) => field.required) ?? uploads.find((field) => field.label) ?? uploads[0];
     const input = uploadField ? resolveField<HTMLInputElement>(doc, uploadField) : null;
 
     if (input) {
-      attachResumeFile(input, resumeFile);
-      resumeAttached = (input.files?.length ?? 0) > 0;
+      resumeAttached = await attachResumeFile(input, resumeFile, fillOptions.settleMs);
     }
   }
 

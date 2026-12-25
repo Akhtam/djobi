@@ -121,6 +121,28 @@ describe('options App', () => {
     expect(getProfile).toHaveBeenCalled();
   });
 
+  it('shows a retry, not an empty form, when the stored profile could not be loaded', async () => {
+    let down = true;
+    stubBackend({
+      get: () => {
+        if (down) throw new Error('Backend unreachable');
+        return { ...emptyProfile, fullName: 'Jane Doe' };
+      },
+    });
+
+    render(<App client={client} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backend unreachable');
+    expect(screen.queryByRole('button', { name: 'Save profile' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Full name')).not.toBeInTheDocument();
+
+    down = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByLabelText('Full name')).toHaveValue('Jane Doe');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('renders an empty form when no profile has been saved yet', async () => {
     stubBackendResponse({ data: null });
 

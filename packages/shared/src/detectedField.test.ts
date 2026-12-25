@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DetectedFieldSchema,
   FieldCategorySchema,
-  matchAnswerToField,
+  findAnswerForField,
   optionFor,
   parseDetectedFields,
   type DetectedField,
@@ -192,35 +192,50 @@ describe('optionFor', () => {
   });
 });
 
-describe('matchAnswerToField', () => {
+describe('findAnswerForField', () => {
+  const question = 'Are you authorized to work in the US?';
   const answers = [
-    { fieldId: 'f1', answer: 'Yes' },
-    { fieldId: 'f2', answer: 'Remote' },
+    { fieldId: 'f1', question, answer: 'Yes' },
+    { fieldId: 'f2', question: 'Where will you work from?', answer: 'Remote' },
   ];
 
-  it('matches by field id, the normal path', () => {
-    expect(matchAnswerToField(field(), answers, new Map())).toBe('Yes');
+  it('matches the field the answer was drafted for', () => {
+    expect(findAnswerForField(field(), answers)?.answer).toBe('Yes');
   });
 
   it('falls back to the question text when the ATS re-mounted the element and gave it a new id', () => {
-    const remounted = field({ id: 'f9' });
-    const labels = new Map([['f1', 'Are you authorized to work in the US?']]);
-
-    expect(matchAnswerToField(remounted, answers, labels)).toBe('Yes');
+    expect(findAnswerForField(field({ id: 'f9' }), answers)?.answer).toBe('Yes');
   });
 
-  it('treats a label shared by several fields as no match, rather than filling one at random', () => {
+  it('never hands the first page’s answer to a next page that reuses its field ids', () => {
+    const nextPage = field({ id: 'f1', label: 'What is your notice period?' });
+    expect(findAnswerForField(nextPage, answers)?.answer).toBeUndefined();
+  });
+
+  it('tells fields with the same label apart by id', () => {
+    const repeated = [
+      { fieldId: 'f1', question: 'Start typing…', answer: 'Berlin' },
+      { fieldId: 'f2', question: 'Start typing…', answer: 'Lisbon' },
+    ];
+    expect(findAnswerForField(field({ id: 'f2', label: 'Start typing…' }), repeated)?.answer).toBe(
+      'Lisbon',
+    );
+  });
+
+  it('treats a label shared by several answers as no match once the ids are gone', () => {
     // Ashby renders "Start typing…" as the label of every combobox on a form.
-    const remounted = field({ id: 'f9', label: 'Start typing…' });
-    const labels = new Map([
-      ['f1', 'Start typing…'],
-      ['f2', 'Start typing…'],
-    ]);
-
-    expect(matchAnswerToField(remounted, answers, labels)).toBeUndefined();
+    const repeated = [
+      { fieldId: 'f1', question: 'Start typing…', answer: 'Berlin' },
+      { fieldId: 'f2', question: 'Start typing…', answer: 'Lisbon' },
+    ];
+    expect(
+      findAnswerForField(field({ id: 'f9', label: 'Start typing…' }), repeated),
+    ).toBeUndefined();
   });
 
-  it('returns undefined for a field with no label to match on', () => {
-    expect(matchAnswerToField(field({ id: 'f9', label: '' }), answers, new Map())).toBeUndefined();
+  it('matches an unlabelled field only by an equally unlabelled answer’s id', () => {
+    expect(findAnswerForField(field({ id: 'f9', label: '' }), answers)?.answer).toBeUndefined();
+    const unlabelled = [{ fieldId: 'f9', question: '', answer: 'Yes' }];
+    expect(findAnswerForField(field({ id: 'f9', label: '' }), unlabelled)?.answer).toBe('Yes');
   });
 });

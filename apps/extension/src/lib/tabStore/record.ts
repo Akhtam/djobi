@@ -23,10 +23,39 @@ import {
 export interface DetectedFrame {
   data: JobPageData;
   /**
-   * Incremented per report, so a slow enrichment can tell it was superseded. A counter, not a
-   * timestamp: two reports can share a millisecond.
+   * Unique per report, so a slow enrichment can tell it was superseded. Not a counter: dropping a
+   * frame would restart it, and an old document's enrichment could then match a new report.
    */
-  revision: number;
+  revision: string;
+  /**
+   * The tab's URL when this was reported (not the frame's own), so a route change can tell whether
+   * the form still belongs to the job being shown. Absent on entries from older builds.
+   */
+  pageUrl?: string | undefined;
+  /** The reporting document's own URL, which decides whether it may be filled (`formFrames.ts`). */
+  url?: string | undefined;
+}
+
+/** An embedded form's site the candidate allowed djobi to fill, for the job at `pageUrl`. */
+export interface ApprovedOrigin {
+  origin: string;
+  pageUrl?: string | undefined;
+}
+
+/** A submission nothing has confirmed yet. Behaviour: `tabStore/submission.ts`. */
+export interface PendingSubmission {
+  /** The run that filled the submitted form. */
+  runId: string;
+  /** `null` until its save has landed. */
+  applicationId: string | null;
+  company: string;
+  roleTitle: string;
+  /** When Submit was pressed (epoch ms). */
+  at: number;
+  /** Known to have gone out; the Application's Stage is still to be changed. */
+  confirmed: boolean;
+  /** Changing the Stage failed, so the candidate is asked again. */
+  failed: boolean;
 }
 
 interface TabState {
@@ -35,13 +64,24 @@ interface TabState {
   /** Editable posting text retained across same-job routes, even before Analysis starts. */
   jobContext: JobContext | null;
   run: PipelineRunState | null;
+  submission: PendingSubmission | null;
+  /** Absent until the candidate approves one. */
+  approvedOrigins?: ApprovedOrigin[] | undefined;
 }
 
 type StoredPipelineFailure = { step: RunStep; kind?: unknown; message?: unknown };
 
 type StoredPipelineRun = Omit<
   PipelineRunState,
-  'fillOutcome' | 'runId' | 'coverage' | 'failure'
+  | 'fillOutcome'
+  | 'runId'
+  | 'coverage'
+  | 'failure'
+  | 'previous'
+  | 'saveKey'
+  | 'inheritedJob'
+  | 'sentResume'
+  | 'applicationStage'
 > & {
   /** Absent on runs written before asynchronous updates were scoped to one run. */
   runId?: string;
@@ -51,15 +91,22 @@ type StoredPipelineRun = Omit<
   coverage?: KeywordCoverage[];
   /** Message-only failures were written before the run-domain taxonomy existed. */
   failure?: StoredPipelineFailure | null;
+  /** Absent on runs written before a run kept the one it replaces, or what it sent. */
+  previous?: PipelineRunState | null;
+  saveKey?: string;
+  inheritedJob?: PipelineRunState['inheritedJob'];
+  sentResume?: PipelineRunState['sentResume'];
+  applicationStage?: PipelineRunState['applicationStage'];
 };
 
-type StoredTabState = Omit<TabState, 'jobContext' | 'run'> & {
+type StoredTabState = Omit<TabState, 'jobContext' | 'run' | 'submission'> & {
   /** Absent in entries written before retained Job Description drafts existed. */
   jobContext?: JobContext | null;
+  submission?: PendingSubmission | null;
   run: StoredPipelineRun | null;
 };
 
-const EMPTY: TabState = { frames: {}, jobContext: null, run: null };
+const EMPTY: TabState = { frames: {}, jobContext: null, run: null, submission: null };
 
 function storageKey(tabId: number): string {
   return `tab:${tabId}`;
@@ -79,6 +126,7 @@ export async function read(tabId: number): Promise<TabState> {
   return {
     ...state,
     jobContext: state.jobContext ?? null,
+    submission: state.submission ?? null,
     frames: Object.fromEntries(
       Object.entries(state.frames ?? {}).map(([frameId, frame]) => [
         frameId,
@@ -95,6 +143,12 @@ export async function read(tabId: number): Promise<TabState> {
           unresolvedRequiredFields: parseDetectedFields(state.run.unresolvedRequiredFields),
           // Older builds didn't measure coverage; empty reads as "not measured".
           coverage: state.run.coverage ?? [],
+          previous: state.run.previous ?? null,
+          saveKey: state.run.saveKey ?? state.run.runId ?? `legacy:${tabId}`,
+          inheritedJob: state.run.inheritedJob ?? null,
+          sentResume: state.run.sentResume ?? null,
+          applicationStage:
+            state.run.applicationStage ?? (state.run.applicationId ? 'applied' : null),
           failure: state.run.failure
             ? {
                 step: state.run.failure.step,
@@ -112,7 +166,19 @@ export async function read(tabId: number): Promise<TabState> {
   };
 }
 
+/** Stores a tab's entry; one with nothing left in it is removed rather than kept empty. */
 export async function write(tabId: number, state: TabState): Promise<void> {
+  const { run, jobContext, submission, frames, approvedOrigins } = state;
+  if (
+    !run &&
+    !jobContext &&
+    !submission &&
+    !approvedOrigins?.length &&
+    Object.keys(frames).length === 0
+  ) {
+    await chrome.storage.session.remove(storageKey(tabId));
+    return;
+  }
   await chrome.storage.session.set({ [storageKey(tabId)]: state });
 }
 
@@ -163,7 +229,12 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 function pageStateOf(state: TabState | undefined): object {
-  return { frames: state?.frames ?? {}, jobContext: state?.jobContext ?? null };
+  return {
+    frames: state?.frames ?? {},
+    jobContext: state?.jobContext ?? null,
+    submission: state?.submission ?? null,
+    approvedOrigins: state?.approvedOrigins ?? [],
+  };
 }
 
 /**

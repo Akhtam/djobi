@@ -47,6 +47,8 @@ const sampleApplication: Application = {
   source: 'autofill',
   stage: 'applied',
   notes: [],
+  stageHistory: [],
+  resumeProfile: null,
   rawDescription: null,
   extractionVersion: EXTRACTION_VERSION,
   requirementEvidence: null,
@@ -55,7 +57,12 @@ const sampleApplication: Application = {
 };
 
 /** The create body: a stored Application minus the two fields the store assigns. */
-const { id: _id, createdAt: _createdAt, ...newApplication } = sampleApplication;
+const {
+  id: _id,
+  createdAt: _createdAt,
+  stageHistory: _stageHistory,
+  ...newApplication
+} = sampleApplication;
 
 /** The re-save body: the create body minus the three fields a snapshot may not write. */
 const {
@@ -72,7 +79,14 @@ describe('GET /applications', () => {
     const res = await app.request('/applications');
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([sampleApplication]);
+    const {
+      rawDescription: _r,
+      extractionVersion: _e,
+      bulletProvenance: _b,
+      resumeProfile: _p,
+      ...listItem
+    } = sampleApplication;
+    expect(await res.json()).toEqual([listItem]);
   });
 
   it('returns an empty list when no applications have been saved yet', async () => {
@@ -112,6 +126,7 @@ describe('GET /applications', () => {
         roleTitle: sampleApplication.roleTitle,
         stage: sampleApplication.stage,
         createdAt: sampleApplication.createdAt,
+        appliedAt: sampleApplication.createdAt,
       },
     });
   });
@@ -146,10 +161,8 @@ describe('GET /applications/:id', () => {
   });
 
   /**
-   * The route-level half of `docs/multi-tenant-auth.md`'s "another user's row is a 404, never a
-   * 403" rule — `applicationStore.contract.test.ts`'s `user scoping` block already covers the store
-   * itself; this is what proves the route actually threads the authenticated caller's id through
-   * rather than some other value that would defeat that guarantee.
+   * Another user's row is a 404, never a 403. The store contract covers the store; this proves the
+   * route passes the authenticated caller's id through.
    */
   it('answers 404, not the row, for an id that belongs to a different user', async () => {
     const { app } = createTestApp({
@@ -233,11 +246,8 @@ describe('POST /applications', () => {
   });
 
   /**
-   * The optimization the `Written` row exists for, stated as behaviour rather than as a comment: a
-   * full-row write answers from what the write returned, so it costs one store call and not two.
-   * Against a cloud database that second call was a second network round trip; a `byId` here would
-   * put it back without anything visible changing in the response, which is exactly why it is
-   * asserted.
+   * A full-row write answers from what the write returned. A follow-up `byId` would give the same
+   * response at the cost of a second database round trip, so nothing but this test would notice it.
    */
   it('answers a full-row write without reading the row back', async () => {
     const store = inMemoryApplicationStore();
@@ -499,7 +509,23 @@ describe('PATCH /applications/:id/stage', () => {
       body: JSON.stringify({ stage: 'onsite' }),
     });
 
-    await expect(res.json()).resolves.toEqual({ ...sampleApplication, stage: 'onsite' });
+    await expect(res.json()).resolves.toEqual({
+      ...sampleApplication,
+      stage: 'onsite',
+      stageHistory: [{ stage: 'onsite', at: expect.any(String) }],
+    });
+  });
+
+  it('leaves an application that has moved on from the expected stage where it is', async () => {
+    const { app } = createTestApp({ applications: [{ ...sampleApplication, stage: 'onsite' }] });
+
+    const res = await app.request('/applications/application-1/stage?response=compact', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ stage: 'applied', from: 'saved' }),
+    });
+
+    await expect(res.json()).resolves.toEqual({ id: 'application-1', stage: 'onsite' });
   });
 
   it('rejects a stage outside the enum rather than writing it', async () => {

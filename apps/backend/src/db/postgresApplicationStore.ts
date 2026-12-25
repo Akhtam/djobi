@@ -3,9 +3,12 @@
  * parsing, the duplicate summary and atomic note edits.
  */
 import {
+  appliedAt,
+  ApplicationListItemSchema,
   ApplicationSchema,
   ApplicationStageSchema,
   type Application,
+  type ApplicationListItem,
   type ApplicationSnapshot,
   type ApplicationStage,
   type ApplicationWriteResult,
@@ -19,18 +22,37 @@ import {
   type UpdateApplicationStageResult,
   jobKeyForUrl,
 } from '@djobi/shared';
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNull, or, sql } from 'drizzle-orm';
 import type { ApplicationStore, Written } from './applicationStore.js';
 import { db } from './client.js';
 import { applications } from './schema.js';
 
 type ApplicationRow = typeof applications.$inferSelect;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether `id` could name a row. Ids arrive from URLs, and Postgres *raises* on comparing a `uuid`
+ * column with anything else — a 500 where the port promises a missing row.
+ */
+function isApplicationId(id: string): boolean {
+  return UUID.test(id);
+}
+
+/** The columns `ApplicationListItem` needs, so posting text never leaves the database for a list. */
+const {
+  rawDescription: _rawDescription,
+  extractionVersion: _extractionVersion,
+  bulletProvenance: _bulletProvenance,
+  resumeProfile: _resumeProfile,
+  ...listColumns
+} = getTableColumns(applications);
+
 /**
  * A row in the shape {@link ApplicationSchema} expects — `createdAt` as an ISO string, not a
  * `Date`.
  */
-function rowShape(row: ApplicationRow) {
+function rowShape<Row extends { createdAt: Date }>(row: Row) {
   return { ...row, createdAt: row.createdAt.toISOString() };
 }
 
@@ -70,14 +92,23 @@ function toWrittenApplication(row: ApplicationRow): Application | null {
   return null;
 }
 
-/** Lists `userId`'s stored applications, most recently created first. */
-async function listApplications(userId: string): Promise<Application[]> {
+/**
+ * Lists `userId`'s stored applications, most recently created first, dropping unreadable rows like
+ * {@link toApplications}.
+ */
+async function listApplications(userId: string): Promise<ApplicationListItem[]> {
   const rows = await db
-    .select()
+    .select(listColumns)
     .from(applications)
     .where(eq(applications.userId, userId))
     .orderBy(desc(applications.createdAt));
-  return toApplications(rows);
+  return rows.flatMap((row) => {
+    const parsed = ApplicationListItemSchema.safeParse(rowShape(row));
+    if (parsed.success) return [parsed.data];
+
+    console.warn(`[djobi] skipping unreadable application ${row.id}: ${parsed.error.message}`);
+    return [];
+  });
 }
 
 /**
@@ -85,6 +116,7 @@ async function listApplications(userId: string): Promise<Application[]> {
  * indistinguishable from a missing one.
  */
 async function getApplicationById(userId: string, id: string): Promise<Application | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .select()
     .from(applications)
@@ -105,8 +137,10 @@ async function listApplicationsByJobUrl(userId: string, jobUrl: string): Promise
 }
 
 /**
- * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` returns the row a
- * previous attempt already wrote (the `set` is a no-op for `RETURNING`'s sake). Keyless inserts
+ * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` puts this snapshot
+ * on the row a previous attempt already wrote — the candidate may have edited it since — without
+ * touching what the record owns (`stage` and its history, `notes`, `source`, `createdAt`). The one
+ * exception: a retry that says the candidate applied moves a row still in `saved`. Keyless inserts
  * never conflict: unique indexes treat `NULL`s as distinct.
  */
 async function saveApplication(
@@ -114,6 +148,9 @@ async function saveApplication(
   newApplication: NewApplication,
   idempotencyKey?: string,
 ): Promise<Written<ApplicationWriteResult>> {
+  const { source: _source, stage: _stage, notes: _notes, ...snapshot } = newApplication;
+  const jobKey = jobKeyForUrl(newApplication.jobUrl);
+  const createdAt = new Date();
   // Every column, not just `id`: `RETURNING *` costs the same round trip as `RETURNING id`, and it
   // is what spares the route a second query when the caller wants the row back. Same below.
   const [row] = await db
@@ -121,12 +158,18 @@ async function saveApplication(
     .values({
       ...newApplication,
       userId,
-      jobKey: jobKeyForUrl(newApplication.jobUrl),
+      jobKey,
+      createdAt,
+      stageHistory: [{ stage: newApplication.stage, at: createdAt.toISOString() }],
       idempotencyKey: idempotencyKey || null,
     })
     .onConflictDoUpdate({
       target: [applications.userId, applications.idempotencyKey],
-      set: { id: sql`${applications.id}` },
+      set: {
+        ...snapshot,
+        jobKey,
+        ...(newApplication.stage === 'applied' ? stageMove('applied', 'saved') : {}),
+      },
     })
     .returning();
   // An upsert with `RETURNING` always yields the inserted or conflicting row.
@@ -142,6 +185,7 @@ async function updateApplication(
   id: string,
   snapshot: ApplicationSnapshot,
 ): Promise<Written<ApplicationWriteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
     // Re-derived rather than left alone: the snapshot can carry a corrected `jobUrl`, and a key
@@ -160,12 +204,16 @@ async function updateApplication(
  * Matches `job_key` (so ad-link params and `/apply` routes don't read as new), or exact `job_url`
  * for rows with `job_key IS NULL` (legacy rows, unparseable URLs). The `userId` filter wraps the
  * whole `or` — getting that wrong would leak one user's history to another.
+ *
+ * Applications only `saved` for later answer only when none has been sent, and are counted apart:
+ * "you already applied" and "you saved this" are different things to tell a candidate.
  */
 async function getApplicationDuplicateSummary(
   userId: string,
   jobUrl: string,
 ): Promise<DuplicateApplicationSummary> {
   const jobKey = jobKeyForUrl(jobUrl);
+  const onlySaved = sql`(${applications.stage} = 'saved')`;
 
   const [row] = await db
     .select({
@@ -174,7 +222,8 @@ async function getApplicationDuplicateSummary(
       roleTitle: applications.roleTitle,
       stage: applications.stage,
       createdAt: applications.createdAt,
-      count: sql<number>`count(*) over ()`.mapWith(Number),
+      stageHistory: applications.stageHistory,
+      count: sql<number>`count(*) over (partition by ${onlySaved})`.mapWith(Number),
     })
     .from(applications)
     .where(
@@ -188,31 +237,57 @@ async function getApplicationDuplicateSummary(
             ),
       ),
     )
-    .orderBy(desc(applications.createdAt))
+    .orderBy(onlySaved, desc(applications.createdAt))
     .limit(1);
 
   if (!row) return { count: 0, latest: null };
+  const tracking = ApplicationSchema.pick({
+    stage: true,
+    createdAt: true,
+    stageHistory: true,
+  }).parse({ ...row, createdAt: row.createdAt.toISOString() });
   return {
     count: row.count,
     latest: {
       id: row.id,
       company: row.company,
       roleTitle: row.roleTitle,
-      stage: ApplicationStageSchema.parse(row.stage),
-      createdAt: row.createdAt.toISOString(),
+      stage: tracking.stage,
+      createdAt: tracking.createdAt,
+      appliedAt: appliedAt(tracking),
     },
   };
 }
 
-/** Moves an Application to a new stage, or `null` if `userId` has no such row. */
+/**
+ * The columns a move to `stage` sets: none change when the row is already there, or isn't in `from`.
+ */
+function stageMove(stage: ApplicationStage, from?: ApplicationStage) {
+  const moves = from
+    ? sql`(${applications.stage} = ${from} and ${applications.stage} <> ${stage})`
+    : sql`(${applications.stage} <> ${stage})`;
+  const entry = JSON.stringify([{ stage, at: new Date().toISOString() }]);
+  return {
+    stage: sql`case when ${moves} then ${stage} else ${applications.stage} end`,
+    stageHistory: sql`case when ${moves} then ${applications.stageHistory} || ${entry}::jsonb
+      else ${applications.stageHistory} end`,
+  };
+}
+
+/**
+ * Moves an Application to a new stage, or `null` if `userId` has no such row. The guard on `from` and
+ * the history entry are part of the one statement, so simultaneous moves are each recorded.
+ */
 async function updateApplicationStage(
   userId: string,
   id: string,
   stage: ApplicationStage,
+  from?: ApplicationStage,
 ): Promise<Written<UpdateApplicationStageResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
-    .set({ stage })
+    .set(stageMove(stage, from))
     .where(and(eq(applications.id, id), eq(applications.userId, userId)))
     .returning();
 
@@ -236,6 +311,7 @@ async function addApplicationNote(
   id: string,
   note: NewNote,
 ): Promise<Written<AddApplicationNoteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const appended: Note = {
     ...note,
     id: crypto.randomUUID(),
@@ -262,6 +338,7 @@ async function deleteApplicationNote(
   id: string,
   noteId: string,
 ): Promise<Written<DeleteApplicationNoteResult> | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .update(applications)
     .set({
@@ -292,6 +369,7 @@ async function deleteApplication(
   userId: string,
   id: string,
 ): Promise<DeleteApplicationResult | null> {
+  if (!isApplicationId(id)) return null;
   const [row] = await db
     .delete(applications)
     .where(and(eq(applications.id, id), eq(applications.userId, userId)))

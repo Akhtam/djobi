@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { userMessage } from '@djobi/http-client';
 import {
+  labelsMatch,
   findDuplicate,
   manualApplicationPayload,
   type DuplicateApplication,
@@ -30,7 +31,7 @@ export interface ManualLogReview {
   duplicate: DuplicateApplication | null;
   /**
    * Generated per successful extraction and reused on every save retry, so a resend after a
-   * timeout updates the same row.
+   * timeout updates the same row — with whatever the candidate has since corrected.
    */
   idempotencyKey: string;
   /**
@@ -40,6 +41,9 @@ export interface ManualLogReview {
   source: { jobUrl: string; jobDescription: string };
 }
 
+/** What logging says about the job: applied to, or kept for later. */
+export type LoggedStage = 'applied' | 'saved';
+
 export type ManualLogState =
   | { kind: 'form' }
   | { kind: 'extracting' }
@@ -47,7 +51,7 @@ export type ManualLogState =
   | ({ kind: 'extracted' } & ManualLogReview)
   | ({ kind: 'saving' } & ManualLogReview)
   | ({ kind: 'save-error'; message: string } & ManualLogReview)
-  | { kind: 'saved'; company: string; roleTitle: string };
+  | { kind: 'saved'; company: string; roleTitle: string; stage: LoggedStage };
 
 /** The backend methods this flow needs; each app passes its client or a thin adapter. */
 export interface ManualLogPorts extends DuplicateLookup {
@@ -56,11 +60,26 @@ export interface ManualLogPorts extends DuplicateLookup {
    * Saves the manual Application, resolving to whether it landed. A throw is treated like `false`.
    */
   save(payload: NewApplicationRequest, idempotencyKey: string): Promise<boolean>;
+  /** Moves a job saved for later to `applied`, resolving like {@link ManualLogPorts.save}. */
+  markApplied(id: string): Promise<boolean>;
   /**
    * Called on an `extract`/`save` failure. Return `true` if the caller handled it (e.g. dashboard
    * sign-in redirect on 401) to skip the error state; `false` to show `userMessage(error)`.
    */
   handleError(error: unknown, step: 'extract' | 'save'): boolean;
+}
+
+/**
+ * The Application `roleTitle` was saved for later as, if any: logging it continues on that record.
+ * The role has to match, because one page may list several jobs.
+ */
+export function savedForLater(
+  duplicate: DuplicateApplication | null,
+  roleTitle: string,
+): DuplicateApplication | null {
+  return duplicate?.stage === 'saved' && labelsMatch(duplicate.roleTitle, roleTitle)
+    ? duplicate
+    : null;
 }
 
 /**
@@ -72,7 +91,12 @@ const SAVE_FAILED_MESSAGE = 'Something went wrong logging the application.';
 export interface ManualLogFlow {
   state: ManualLogState;
   extract: (jobUrl: string, jobDescription: string) => Promise<JobInfo | null>;
-  save: (profile: Profile, company: string, roleTitle: string) => Promise<void>;
+  save: (
+    profile: Profile,
+    company: string,
+    roleTitle: string,
+    stage?: LoggedStage,
+  ) => Promise<void>;
   backToForm: () => void;
 }
 
@@ -111,10 +135,15 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
   }
 
   /**
-   * Saves the review as a manual Application with the candidate's `company`/`roleTitle`. No-op
+   * Saves the review as a manual Application, or onto the job saved for later, with the candidate's `company`/`roleTitle`. No-op
    * outside `extracted`/`save-error`.
    */
-  async function save(profile: Profile, company: string, roleTitle: string): Promise<void> {
+  async function save(
+    profile: Profile,
+    company: string,
+    roleTitle: string,
+    stage: LoggedStage = 'applied',
+  ): Promise<void> {
     if (state.kind !== 'extracted' && state.kind !== 'save-error') return;
     const review = state;
     // Spread first: a trailing `...review` would put its old `kind` back and the state would never
@@ -127,12 +156,20 @@ export function useManualLogFlow(ports: ManualLogPorts): ManualLogFlow {
       jobInfo: review.jobInfo,
       company,
       roleTitle,
+      stage,
     });
 
+    async function record(): Promise<boolean> {
+      const existing = savedForLater(review.duplicate, roleTitle);
+      if (!existing) return ports.save(payload, review.idempotencyKey);
+      // Its content stays: it may hold the resume and answers of a submission nobody confirmed.
+      return stage === 'saved' || ports.markApplied(existing.id);
+    }
+
     try {
-      const landed = await ports.save(payload, review.idempotencyKey);
+      const landed = await record();
       if (landed) {
-        setState({ kind: 'saved', company: company.trim(), roleTitle: roleTitle.trim() });
+        setState({ kind: 'saved', company: company.trim(), roleTitle: roleTitle.trim(), stage });
       } else if (!ports.handleError(new Error(SAVE_FAILED_MESSAGE), 'save')) {
         setState({ ...review, kind: 'save-error', message: SAVE_FAILED_MESSAGE });
       }

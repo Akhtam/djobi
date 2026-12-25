@@ -3,11 +3,13 @@
  * pure narrowing only; storage is `lib/tabStore/pipelineRun.ts`, presentation `lib/run/review.ts`.
  */
 import type {
+  ApplicationStage,
   DetectedField,
   DuplicateApplication,
   JobInfo,
   KeywordCoverage,
   QuestionAnswer,
+  ResumeProfile,
   TailoredResume,
 } from '@djobi/shared';
 // Type-only: a plain data shape declared beside the content script's report.
@@ -15,8 +17,14 @@ import type { JobPageData } from '../messages';
 import type { RunStep } from './status';
 
 /** The Fill Step's authoritative reading of what the page confirmed. */
-export type FillOutcome =
-  'unverified' | 'no-fields-detected' | 'nothing-filled' | 'complete' | 'incomplete';
+export const FILL_OUTCOMES = [
+  'unverified',
+  'no-fields-detected',
+  'nothing-filled',
+  'complete',
+  'incomplete',
+] as const;
+export type FillOutcome = (typeof FILL_OUTCOMES)[number];
 
 export const RUN_FAILURE_KINDS = [
   'temporary',
@@ -79,20 +87,50 @@ export interface PipelineRunState {
    * nothing was detected, which `unresolvedRequiredFields` alone can't show.
    */
   filledFieldCount: number;
-  /** The permanent record created by the first explicit save, if any. */
+  /**
+   * The Application this run saves onto: created by its first save, or taken over from an earlier
+   * run of the same job or from a job saved for later.
+   */
   applicationId: string | null;
+  /** The Stage djobi last left that Application in; `null` when there is none. */
+  applicationStage: Extract<ApplicationStage, 'saved' | 'applied'> | null;
+  /**
+   * The create's idempotency key. A new analysis of the same job inherits it, so a create that was
+   * still in flight, or whose answer was lost, can't end up beside a second record.
+   */
+  saveKey: string;
+  /**
+   * The job that `applicationId` and `saveKey` were taken over for, until this run's own `jobInfo`
+   * shows whether it is the same one: a careers page may list several jobs under one URL. `null`
+   * when nothing was taken over, or once that is settled.
+   */
+  inheritedJob: { roleTitle: string; jobDescription: string } | null;
+  /** The resume the Fill Step attached, exactly as printed; `null` when the form took none. */
+  sentResume: { profile: ResumeProfile; tailoredResume: TailoredResume } | null;
   /** Set alongside a `duplicate` status; `null` on every run that was allowed to proceed. */
   duplicateOf: DuplicateApplication | null;
+  /**
+   * The last reviewable run for the same job, kept until this one is reviewable too, so that a
+   * failed or cancelled attempt gives it back. One level only: its own `previous` is `null`.
+   */
+  previous: PipelineRunState | null;
 }
 
-/** A run whose Analysis Step completed — the Fill Step's precondition as a type. */
+/** A run whose job is known — the Tailor Step's precondition as a type. */
+export type ExtractedRun = PipelineRunState & { jobInfo: JobInfo };
+
+export function asExtractedRun(run: PipelineRunState | null): ExtractedRun | null {
+  return run?.jobInfo ? (run as ExtractedRun) : null;
+}
+
+/** A run with a Tailored Resume — the Fill Step's precondition as a type. */
 export type AnalyzedRun = PipelineRunState & {
   jobInfo: JobInfo;
   tailoredResume: TailoredResume;
 };
 
 /**
- * Narrows a run to one the Fill Step can act on, or `null` if the Analysis Step hasn't finished.
+ * Narrows a run to one the Fill Step can act on, or `null` if the Tailor Step hasn't finished.
  */
 export function asAnalyzedRun(run: PipelineRunState | null): AnalyzedRun | null {
   return run?.jobInfo && run.tailoredResume ? (run as AnalyzedRun) : null;

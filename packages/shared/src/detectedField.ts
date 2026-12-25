@@ -7,10 +7,13 @@
  *   answers are keyed by field id.
  * - **A choice group is one field**, with the choices as `options` ({@link FieldOptionSchema}).
  * - **An option's `selector` may be null**; then only label matching works ({@link optionFor}).
- * - **An ambiguous match is no match** ({@link matchAnswerToField}).
+ * - **An ambiguous match is no match** ({@link findAnswerForField}).
  */
 import { z } from 'zod';
 import { labelsMatch, uniqueMatch } from './labelMatching.js';
+
+/** Where a choice group's question is cut: text any longer is likelier a page section than a label. */
+export const MAX_LABEL_LENGTH = 300;
 
 /** The categories the content script classifies each form field into. */
 export const FieldCategorySchema: z.ZodEnum<{
@@ -44,7 +47,6 @@ export const FieldCategorySchema: z.ZodEnum<{
   'question',
   'unknown',
 ]);
-/** Inferred type of {@link FieldCategorySchema}. */
 export type FieldCategory = z.infer<typeof FieldCategorySchema>;
 
 /**
@@ -57,7 +59,6 @@ export const ElementRoleSchema: z.ZodEnum<{
   native: 'native';
   radiogroup: 'radiogroup';
 }> = z.enum(['native', 'combobox', 'radiogroup', 'checkboxgroup']);
-/** Inferred type of {@link ElementRoleSchema}. */
 export type ElementRole = z.infer<typeof ElementRoleSchema>;
 
 /**
@@ -78,7 +79,6 @@ export const FieldOptionSchema: z.ZodObject<
       "CSS selector for this choice's element, when one existed at detection time. Null for choices known only from an ATS API schema, or from a listbox that only mounts once opened — those fall back to label matching at fill time.",
     ),
 });
-/** Inferred type of {@link FieldOptionSchema}. */
 export type FieldOption = z.infer<typeof FieldOptionSchema>;
 
 /** One form field found on an ATS application page, classified by the content script. */
@@ -112,7 +112,6 @@ export const DetectedFieldSchema: z.ZodObject<
     .describe('Available choices for a select/combobox/radiogroup/checkboxgroup field'),
   elementRole: ElementRoleSchema.default('native'),
 });
-/** Inferred type of {@link DetectedFieldSchema}. */
 export type DetectedField = z.infer<typeof DetectedFieldSchema>;
 
 /**
@@ -138,24 +137,24 @@ export function optionFor(field: DetectedField, answer: string): FieldOption | u
 }
 
 /**
- * The answer drafted for `field`: by field id first, then by question text for a field the ATS
- * re-mounted (and so re-tagged) between Analysis and Fill.
+ * The entry among `answers` that answers `field`'s question. The wording decides: an ATS re-mounts fields under new
+ * ids, and the next page of a form starts numbering again. The id only tells apart answers to the
+ * same wording.
  *
- * The label fallback requires a unique match — labels can repeat (Ashby puts "Start typing…" on
- * every combobox), and an ambiguous field is better left unresolved than filled wrongly.
+ * Without the id a match must be unique — labels can repeat (Ashby puts "Start typing…" on every
+ * combobox), and an ambiguous field is better left unresolved than filled wrongly.
  */
-export function matchAnswerToField<TAnswer extends { fieldId: string; answer: string }>(
+export function findAnswerForField<Answer extends { fieldId: string; question: string }>(
   field: DetectedField,
-  answers: readonly TAnswer[],
-  labelByAnalyzedId: ReadonlyMap<string, string>,
-): string | undefined {
-  const byId = answers.find((answer) => answer.fieldId === field.id);
-  if (byId) return byId.answer;
+  answers: readonly Answer[],
+): Answer | undefined {
+  const sameId = answers.find(
+    (answer) =>
+      answer.fieldId === field.id &&
+      (answer.question === field.label || labelsMatch(answer.question, field.label)),
+  );
+  if (sameId) return sameId;
 
   if (!field.label) return undefined;
-
-  return uniqueMatch(answers, (answer) => {
-    const label = labelByAnalyzedId.get(answer.fieldId);
-    return label ? labelsMatch(label, field.label) : false;
-  })?.answer;
+  return uniqueMatch(answers, (answer) => labelsMatch(answer.question, field.label));
 }

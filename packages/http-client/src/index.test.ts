@@ -182,8 +182,8 @@ describe('createHttpTransport', () => {
   });
 
   it('checks the status before reading the body, so a 500 is not reported as a parse error', async () => {
-    // A plain-text `Internal Server Error` throws `Unexpected token 'I'` if parsed first, which is
-    // how a real backend failure used to reach the UI wearing an unrelated cause.
+    // Parsing a plain-text `Internal Server Error` first would throw `Unexpected token 'I'` and
+    // hide the real failure.
     const { fetchImpl } = respondWith(() => new Response('Internal Server Error', { status: 500 }));
     const client = createHttpTransport({ baseUrl: '', fetch: fetchImpl });
 
@@ -194,8 +194,7 @@ describe('createHttpTransport', () => {
   });
 
   it('reports a 2xx body that is not JSON as an invalid response, not as a raw SyntaxError', async () => {
-    // Both apps used to let `JSON.parse` throw straight past the error type each had defined for
-    // exactly this case.
+    // A raw `SyntaxError` from `JSON.parse` would bypass both apps' error handling.
     const { fetchImpl } = respondWith(() => new Response('<!doctype html><html>', { status: 200 }));
     const client = createHttpTransport({ baseUrl: '', fetch: fetchImpl });
 
@@ -273,8 +272,7 @@ describe('createHttpTransport', () => {
   });
 
   it('abandons a call whose body never arrives, not merely one whose headers never do', async () => {
-    // The extension's deadline used to wrap `fetch` alone, so a backend that answered its headers
-    // and then stalled mid-body was never given up on.
+    // The deadline must cover the body too: a backend can answer its headers and then stall.
     const { fetchImpl } = respondWith(
       () =>
         new Response(
@@ -304,10 +302,10 @@ describe('createHttpTransport', () => {
     const client = createHttpTransport({ baseUrl: '', fetch: fetchImpl, timeoutMs: 10_000 });
 
     const error = await client
-      .json('/analyze', Schema, { method: 'POST', body: {}, timeoutMs: 20 })
+      .json('/tailor-resume', Schema, { method: 'POST', body: {}, timeoutMs: 20 })
       .catch((e: unknown) => e);
 
-    expect(error).toMatchObject({ kind: 'timeout', path: '/analyze' });
+    expect(error).toMatchObject({ kind: 'timeout', path: '/tailor-resume' });
     // Named in the message too, so a log says which deadline was actually in force.
     expect((error as HttpError).message).toContain('within 0s');
   });

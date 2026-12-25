@@ -9,6 +9,7 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { bearer } from 'better-auth/plugins';
+import { trustedProxies } from './clientAddress.js';
 import { db } from './db/client.js';
 import { publicOrigins } from './publicOrigins.js';
 import * as schema from './db/schema.js';
@@ -47,6 +48,9 @@ function createAuth() {
       database: {
         generateId: 'uuid',
       },
+      // The limiter below keys on the client's address. `X-Forwarded-For` is only trustworthy because
+      // the entrypoint rewrites it (`recordClientAddress`).
+      ipAddress: { trustedProxies: trustedProxies() },
       // Dev: the Vite proxy makes the dashboard same-origin, so Better Auth's default `Lax` works,
       // and `Secure` stays off because Safari won't store it over `http://localhost`.
       // Production: the dashboard may be a different origin (`PUBLIC_ORIGINS`), so cookies need

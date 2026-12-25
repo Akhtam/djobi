@@ -2,8 +2,65 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { detectFields } from './detectFields';
 
 describe('detectFields', () => {
+  it.each([
+    ['Please provide an example or evidence of your exceptional ability.', 'question'],
+    ['Please describe a project you led', 'question'],
+    ['List your publications', 'question'],
+    // Politeness doesn't turn a profile field into a question.
+    ['Please provide your phone number', 'phone'],
+    ['Please list your city and country', 'location'],
+    ['Notice Period', 'unknown'],
+    ['List price', 'unknown'],
+  ])('classifies the text field “%s” as %s', (label, category) => {
+    document.body.innerHTML = `<label for="f">${label}</label><input id="f" type="text" />`;
+    expect(detectFields(document)).toMatchObject([{ category }]);
+  });
+
   afterEach(() => {
     document.body.innerHTML = '';
+  });
+
+  describe('controls nobody can see', () => {
+    // jsdom lays nothing out, so each case states what Chrome would report.
+    function layOut(el: Element, visible: boolean, box: Partial<DOMRect> = {}) {
+      Object.assign(el, {
+        checkVisibility: () => visible,
+        getBoundingClientRect: () => ({ width: 200, height: 30, right: 210, bottom: 40, ...box }),
+      });
+    }
+    function detectOne(html: string, visible: boolean, box?: Partial<DOMRect>) {
+      document.body.innerHTML = html;
+      layOut(document.querySelector('input')!, visible, box);
+      return detectFields(document);
+    }
+    const EMAIL = '<label for="f">Email</label><input id="f" type="text" />';
+
+    it.each([
+      ['hidden or transparent', false, {}],
+      ['one pixel wide', true, { width: 1 }],
+      ['off the left edge', true, { right: -9000 }],
+      ['above the page', true, { bottom: -9000 }],
+    ])('leaves out a contact field that is %s', (_name, visible, box) => {
+      expect(detectOne(EMAIL, visible, box)).toEqual([]);
+    });
+
+    it('keeps one that is merely scrolled out of view', () => {
+      document.body.scrollTop = 500;
+      expect(detectOne(EMAIL, true, { bottom: -200 })).toHaveLength(1);
+      document.body.scrollTop = 0;
+    });
+
+    it('leaves out a hidden contact combobox', () => {
+      const html = '<label for="f">Location</label><input id="f" role="combobox" />';
+      expect(detectOne(html, false)).toEqual([]);
+    });
+
+    it.each([
+      ['a resume upload behind a styled button', '<input id="f" type="file" />'],
+      ['a question on a later step', '<label for="f">Why us?</label><input id="f" type="text" />'],
+    ])('keeps %s', (_name, html) => {
+      expect(detectOne(html, false)).toHaveLength(1);
+    });
   });
 
   it('classifies a labeled email input and falls back to unknown for an unmatched field', () => {
@@ -758,13 +815,9 @@ describe('detectFields', () => {
   });
 
   it('returns native fields, then comboboxes, then groups, regardless of document order', () => {
-    // Deliberately authored so document order and return order disagree: the group comes first in
-    // the markup and must still come last in the result.
-    //
-    // The order is a documented guarantee, not a priority ranking — see `detectFields`' own doc.
-    // This title used to claim `content/index.ts` inferred upload priority from it, which was wrong
-    // twice over: the chooser is `fillForm.fillOwnedPage`, and it prefers `required` explicitly,
-    // using order only as the tie-break between equally eligible inputs.
+    // Document order and return order disagree on purpose: the group comes first in the markup and
+    // last in the result. The order is a guarantee, not a priority: `fillForm.ts` prefers
+    // `required` and uses order only to break ties.
     document.body.innerHTML = `
       <form>
         <fieldset>

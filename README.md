@@ -9,7 +9,7 @@
 A Chrome extension that autofills job applications on ATS sites (Greenhouse, Ashby, Lever, Workday,
 ...) with an AI-tailored resume and drafted answers to freeform questions, backed by a local
 server, a persisted history of past applications, and a web dashboard for tracking them. See
-`PROGRESS.md` for what's built and `CONTEXT.md` for domain terminology.
+`CONTEXT.md` for domain terminology.
 
 ## Architecture
 
@@ -42,24 +42,24 @@ flowchart LR
       form("employer's form (DOM)<br/>inputs · radios · file upload")
     end
     sw("background service worker<br/>messageListener → router → applicationPipeline<br/>runClaim · keepAlive (20s beat)<br/>apiDetectors (ATS oracles)<br/>recovery sweep on wake")
-    store[("chrome.storage.session<br/>tabStore/record per tab:<br/>pipeline run state · detected frames<br/>job context · authToken")]
+    store[("chrome.storage.session<br/>tabStore/record per tab:<br/>pipeline run state · detected frames<br/>pending submission · job context · authToken")]
     panel("side panel (React)<br/>Autofill · Log · Ask tabs<br/>useActiveRun ← onChanged<br/>backendClient (bearer)")
     options("options page<br/>Profile editor + login<br/>@djobi/profile-editor<br/>resume PDF upload")
     dash("dashboard SPA · localhost:5174<br/>(Vite, proxy → backend)")
   end
 
   subgraph server["Local server + cloud"]
-    backend("Hono backend · 127.0.0.1:5391<br/>cors allowlist → json-only CSRF guard<br/>GET /healthz (public)<br/>/api/auth/* (Better Auth)<br/>requireAuth → userId<br/>POST /analyze /extract-job /tailor-resume /answer-*<br/>GET|POST /profile (+extract-resume)<br/>/applications CRUD, stage, notes<br/>POST /render-resume-pdf (@libpdf)<br/>onError → {error, code} JSON")
+    backend("Hono backend · 127.0.0.1:5391<br/>cors allowlist → json-only CSRF guard<br/>GET /healthz (public)<br/>/api/auth/* (Better Auth)<br/>requireAuth → userId<br/>POST /extract-job /tailor-resume<br/>/answer-questions /answer-chat<br/>GET|POST /profile (+extract-resume)<br/>/applications CRUD, stage, notes<br/>POST /render-resume-pdf (@libpdf)<br/>onError → {error, code} JSON")
     llm("OpenRouter (one key)<br/>gemini-3.1-flash-lite → extractJob, extractResume<br/>claude-sonnet-5 → tailorResume, answerQuestions, answerChat<br/>data_collection: deny · 1 semantic retry")
     db[("Postgres<br/>drizzle node-postgres<br/>users · session/account<br/>profiles (jsonb) · applications")]
-    atsApi("Public ATS APIs (called from service worker)<br/>boards-api.greenhouse.io<br/>api.smartrecruiters.com · *.workable.com<br/>→ required flags + real choice labels")
+    atsApi("ATS form schemas (called from service worker)<br/>boards-api.greenhouse.io · jobs.ashbyhq.com<br/>api.smartrecruiters.com · *.workable.com<br/>→ required flags + real choice labels")
   end
 
   cs --> form
-  cs -- "REPORT_JOB_PAGE<br/>REPORT_SUBMISSION" --> sw
+  cs -- "REPORT_JOB_PAGE<br/>REPORT_SUBMISSION<br/>REPORT_CONFIRMATION" --> sw
   sw -. "SCAN_PAGE · FILL_FORM<br/>SHOW_SAVED_TOAST" .-> cs
   sw --> store
-  panel -- "START_ANALYSIS/FILL/SAVE<br/>UPDATE_RUN · CHECK_RUN" --> sw
+  panel -- "START_ANALYSIS/TAILOR/FILL/SAVE<br/>CANCEL_RUN · QUICK_FILL<br/>SAVE_FOR_LATER · RESOLVE_SUBMISSION<br/>UPDATE_RUN · CHECK_RUN" --> sw
   store -. "storage.onChanged" .-> panel
   panel -. "SCRAPE_JOB_DESCRIPTION" .-> cs
   sw -- "fetch + Bearer" --> backend
@@ -68,6 +68,7 @@ flowchart LR
   sw -. "GET schema" .-> atsApi
   backend -- "generateObject(zod)" --> llm
   backend --> db
+  options -- "Bearer" --> backend
 
   classDef page fill:#ffedd5,stroke:#f97316,stroke-width:1.5px,color:#7c2d12
   classDef worker fill:#fce7f3,stroke:#ec4899,stroke-width:1.5px,color:#831843
@@ -92,13 +93,13 @@ flowchart LR
   linkStyle 0 stroke:#f97316,stroke-width:2px
   linkStyle 1,2,4,6 stroke:#ec4899,stroke-width:2px
   linkStyle 3,5,12 stroke:#10b981,stroke-width:2px
-  linkStyle 7,8,9 stroke:#0ea5e9,stroke-width:2px
+  linkStyle 7,8,9,13 stroke:#0ea5e9,stroke-width:2px
   linkStyle 10,11 stroke:#f59e0b,stroke-width:2px
 ```
 
 The browser holds everything that touches the page or the candidate's session. The backend holds
 every secret (OpenRouter key, database URL, auth secret). Paid work always runs on the backend. The
-three application steps (Analyze, Fill, Save) are started from the **service worker**, so a run
+four application steps (Analyze, Tailor, Fill, Save) are started from the **service worker**, so a run
 keeps going if the panel closes. The panel's other calls (Ask tab chat, Log tab job extraction,
 resume PDF preview) and the options page's resume import call the backend directly, and stop if
 their page closes.
@@ -107,16 +108,19 @@ their page closes.
 
 1. Content script decides a page is an application form (`detect.ts`) and reports its fields to the
    worker.
-2. Worker stores them per frame and, if the URL is Greenhouse, SmartRecruiters or Workable, fills in
+2. Worker stores them per frame and, if the URL is Greenhouse, Ashby, SmartRecruiters or Workable, fills in
    details from that ATS's API.
 3. Candidate pastes or scrapes the Job Description in the panel and clicks **Analyze**.
-4. Worker checks for a duplicate first, then makes one `POST /analyze` call: extract Job Info, then
-   tailor the resume and answer questions in parallel.
-5. Candidate reviews and edits, then clicks **Fill**: the worker rescans the page, renders the PDF
+4. Worker checks for a duplicate first, then extracts Job Info (`POST /extract-job`). The panel shows
+   how the posting's requirements compare with the Profile.
+5. Candidate skips the job, saves it for later, or clicks **Tailor**: the worker tailors the resume
+   (`POST /tailor-resume`) and drafts answers (`POST /answer-questions`) in parallel.
+6. Candidate reviews and edits, then clicks **Fill**: the worker rescans the page, renders the PDF
    and sends `FILL_FORM`. The page reports back what it actually kept.
-6. Clicking **Save** (or pressing the site's own Submit) runs `POST /applications`, using the `runId`
-   as the idempotency key.
-7. The dashboard then lists the application and tracks its Stage and Notes.
+7. Clicking **Save** records the Application as `applied`. Pressing the site's own Submit records it
+   as `saved`, and it becomes `applied` once the page, or the candidate, confirms that the site took
+   it. Either way one `POST /applications` creates it, with the run's save key as idempotency key.
+8. The dashboard then lists the application and tracks its Stage and Notes.
 
 ### Design rules that recur everywhere
 
@@ -187,7 +191,7 @@ BETTER_AUTH_SECRET=
 its first auth request if `BETTER_AUTH_SECRET` is unset (generate one with `openssl rand -base64 32`). `PORT`
 defaults to 5391. The rest of `apps/backend/.env.example` (`BETTER_AUTH_URL`, `PUBLIC_ORIGINS`,
 `NODE_ENV`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`) is optional and only needed for a real
-deploy or Google sign-in — see `docs/multi-tenant-auth.md`. Email/password sign-in works with none
+deploy or Google sign-in. Email/password sign-in works with none
 of them set.
 
 Most of the local wiring is otherwise deliberately hardcoded rather than configurable:
@@ -322,33 +326,36 @@ the side panel:
 2. **Review the description.** It is retained in session storage across same-job routes, including
    Ashby's Overview → Application transition. The original posting URL remains the URL used for
    duplicate checks and saving
-3. **Analyze** — extracts structured job info, tailors a resume to it, and drafts answers to any
-   freeform questions the form asks. If you've already saved an application for this posting, the
-   panel says so and spends no LLM calls until you choose **Analyze and apply anyway**
-4. **Review and edit** every drafted answer. Nothing is filled until you say so. If an application
-   route introduces questions that were absent during analysis, Fill is disabled until you re-analyze
-5. **Fill form** writes the reviewed values into the page and attaches the generated resume PDF. It
+3. **Analyze** reads the posting into structured job info and shows which requirements your profile
+   evidences. If you've already applied to this posting, the panel says so and spends no LLM calls
+   until you choose **Analyze and apply anyway**
+4. **Decide.** **Save for later** keeps the job in your history without applying. Going on tailors a
+   resume and drafts answers to the form's required questions; either step can be cancelled
+5. **Review and edit** every drafted answer. Nothing is filled until you say so. On a form with
+   several pages, questions that appear later are answered from your profile where it can, and shown
+   for you to answer otherwise
+6. **Fill form** writes the reviewed values into the page and attaches the generated resume PDF. It
    reports verified counts and unresolved required fields when the content script responds. If no
    frame responds, attempted counts are retained but the result is marked **Fill unverified**
-6. **Save application** records the current job info, tailored resume and answers. Saving is
-   normally explicit and separate from filling; re-saving after another edit or fill updates the
-   same record rather than creating a second one. Applications have no draft/submitted status
+7. **Save application** records the current job info, tailored resume and answers as applied to.
+   Re-saving after another edit or fill updates the same record rather than creating a second one
+
+**Quick fill** needs no job description: it writes your contact details and prepared answers into the
+form, without a model call, a resume or a saved application.
 
 djobi never submits the employer's form; the candidate does that on the ATS. But if you fill a form
-with djobi and then click the ATS's own submit button, djobi notices and saves the application for
-you automatically — a toast on the page confirms it, and a ✓ badge on the toolbar icon survives the
-navigation in case the panel and toast are both gone by the time you look back
-(`apps/extension/src/content/submitWatch.ts`, `savedToast.ts`,
-`apps/extension/src/background/saveBadge.ts`). Saving (manual or automatic) does not verify that the
-employer actually received the submission — only that the candidate clicked submit. Analysis,
-filling and saving all run in the background service worker, so closing the panel mid-run doesn't
+with djobi and then press the ATS's own submit button, djobi records the application, with the
+answers as the form held them. Pressing Submit doesn't prove the site accepted it, so the record is
+`saved` until the page says it was received or you confirm it in the panel; then it is `applied`. A
+toast and a toolbar badge (`?`, then ✓) tell which. See `docs/adr/0004-submission-confirmation.md`.
+Analysis, tailoring, filling and saving all run in the background service worker, so closing the panel mid-run doesn't
 lose them. Chrome may still stop that worker mid-step; the next one to start turns any operation its
 predecessor abandoned into a visible error you can retry from, rather than a step that appears to run
 forever.
 
 Use the **Log** tab for an application made without djobi. Its URL field follows the active tab until
-you edit it; it extracts Job Info from a pasted posting and saves a manual Application without
-detecting or writing the page.
+you edit it; it extracts Job Info from a pasted posting and saves a manual Application, as applied to
+or for later, without detecting or writing the page.
 
 Use the **Ask** tab to draft or revise a single application answer — a question the detector missed,
 one from a form djobi can't see, or a drafted answer you want reworked. It never writes to the page:
@@ -365,11 +372,12 @@ read-only list:
 
 - **Applications** (`#/`) lists every saved application (filter by stage, search by title or
   company) and opens each one (`#/applications/:id`) to edit its stage, add notes, and review the
-  saved job info, tailored resume and drafted answers. Notes can't be edited, but a single note can
+  saved job info, tailored resume, drafted answers and stage history. It can show the PDF you sent
+  again, and suggests **No reply** for an application that has waited 30 days. Notes can't be edited, but a single note can
   be deleted (behind a confirmation), and so can the whole application.
 - **Profile** (`#/profile`) is the same profile editor as the extension's options page, built from
   the same `@djobi/profile-editor` package, so you can set up or edit your profile from either
-  surface — the options page is no longer the only place to do this.
+  surface.
 - **Analytics** (`#/analytics`) is a retrospective on the postings you've already saved as
   applications: which keywords they ask for, and which of them your profile doesn't evidence. It's
   a gap analysis over your own saved postings, not a survey of the job market.
@@ -399,10 +407,12 @@ pnpm typecheck      # tsc across every package
 pnpm build          # the four workspace packages, then every app's own build
 pnpm format         # prettier --write .
 pnpm format:check   # prettier --check .
+pnpm lint           # eslint .
 ```
 
-CI (`.github/workflows/ci.yml`) runs `format:check`, `typecheck`, `build` and `test` on every pull
-request and every push to `main`, on Linux — the host here is macOS, and a case-sensitive filesystem
-catches import-casing bugs that are invisible locally.
+CI (`.github/workflows/ci.yml`) runs `format:check`, `lint`, `typecheck`, `build` and `test` on every pull
+request and every push to `main`. It also checks that `schema.ts` has no change without a migration,
+applies the migrations to a real Postgres, and starts the Docker Compose stack to check the routes
+nginx proxies.
 
-Known issues and loose ends live in `PROGRESS.md` → "Known loose ends".
+Unfinished work and known gaps are in `docs/open-work.md`.

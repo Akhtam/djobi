@@ -6,6 +6,7 @@ import type { Profile } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOOTSTRAP_USER_ID } from '../db/bootstrapUser.js';
 import { NoResumeTextError } from '../llm/extractResume.js';
+import { PdfReaderBusyError, PdfTooComplexError } from '../pdf/extractPdfText.js';
 import { createTestApp } from '../testApp.js';
 
 const { mockExtractResume } = vi.hoisted(() => ({ mockExtractResume: vi.fn() }));
@@ -153,7 +154,11 @@ describe('POST /profile/extract-resume', () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(extractedDraft);
-    expect(mockExtractResume).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(AbortSignal));
+    expect(mockExtractResume).toHaveBeenCalledWith(
+      expect.any(Uint8Array),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
     expect(await profileStore.get(BOOTSTRAP_USER_ID)).toBeNull();
   });
 
@@ -201,6 +206,19 @@ describe('POST /profile/extract-resume', () => {
 
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'No extractable text was found in this PDF.' });
+  });
+
+  it.each([
+    [400, new PdfTooComplexError()],
+    [503, new PdfReaderBusyError()],
+  ])('returns %i with the reason when the PDF reader refuses', async (status, error) => {
+    mockExtractResume.mockRejectedValue(error);
+    const { app } = createTestApp();
+
+    const res = await app.request('/profile/extract-resume', multipartRequest());
+
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ error: error.message });
   });
 
   it('returns 401 with no credential', async () => {

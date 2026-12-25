@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { DetectedField } from '@djobi/shared';
+import type { DetectedField, QuestionAnswer } from '@djobi/shared';
 import type { JobPageData } from '../lib/messages';
-import type { FillOutcome, PipelineRunState } from '../lib/run';
+import type { FillOutcome } from '../lib/run';
+import { pipelineRunFixture } from '../lib/testFixtures';
 import { questionPresentation } from './questionPresentation';
 
 function field(overrides: Partial<DetectedField> = {}): DetectedField {
@@ -21,124 +22,99 @@ function page(fields: DetectedField[]): JobPageData {
   return { fields };
 }
 
-function run(overrides: Partial<PipelineRunState> = {}): PipelineRunState {
-  return {
-    runId: 'run-1',
-    status: 'review',
-    tabUrl: 'https://example.com/jobs/1',
-    jobPageData: page([]),
-    jobDescription: '',
-    analyzedJobDescription: '',
-    jobInfo: null,
-    tailoredResume: null,
-    answers: [],
-    coverage: [],
-    failure: null,
-    unresolvedRequiredFields: [],
-    fillOutcome: null,
-    filledFieldCount: 0,
-    applicationId: null,
-    duplicateOf: null,
-    ...overrides,
-  };
-}
+const run = (fields: DetectedField[], answers: QuestionAnswer[] = []) =>
+  pipelineRunFixture({ jobPageData: page(fields), answers });
+
+const answerTo = ({ id, label }: DetectedField, answer: string): QuestionAnswer => ({
+  fieldId: id,
+  question: label,
+  answer,
+  sourceStoryIds: [],
+});
+
+const why = field({ id: 'why', label: 'Why us?', required: true });
+const visa = field({
+  id: 'visa',
+  label: 'Will you require visa sponsorship?',
+  inputType: 'select',
+  options: [
+    { label: 'Yes', selector: null },
+    { label: 'No', selector: null },
+  ],
+});
+const start = field({ id: 'start', label: 'What would you change first?' });
 
 describe('questionPresentation', () => {
-  it('refines only native, optionless question fields', () => {
-    const nativeQuestion = field({ id: 'q1', category: 'question' });
-    const select = field({
-      id: 'q2',
-      category: 'question',
-      options: [{ label: 'Yes', selector: null }],
+  it('has a card for every question on the form, in its order, answered or not', () => {
+    const email = field({ id: 'email', label: 'Email', category: 'email' });
+    const { cards } = questionPresentation(
+      run([email, why, visa, start], [answerTo(start, 'The build.'), answerTo(why, 'Because.')]),
+      null,
+      null,
+    );
+    expect(cards.map(({ question, answer }) => [question, answer])).toEqual([
+      ['Why us?', 'Because.'],
+      ['Will you require visa sponsorship?', ''],
+      ['What would you change first?', 'The build.'],
+    ]);
+  });
+
+  it('keeps an answer whose question is on another page of the form', () => {
+    const { cards } = questionPresentation(run([start], [answerTo(why, 'Because.')]), null, null);
+    expect(cards.map(({ question }) => question)).toEqual([
+      'What would you change first?',
+      'Why us?',
+    ]);
+  });
+
+  it('adds what the page shows now, naming a question both know once', () => {
+    const { cards } = questionPresentation(
+      run([why], [answerTo(why, 'Because.')]),
+      page([{ ...why, id: 'remounted' }, start]),
+      null,
+    );
+    expect(cards.map(({ fieldId }) => fieldId)).toEqual(['why', 'start']);
+  });
+
+  it('gives each of two answers under one field id its own card', () => {
+    const reused = { ...start, id: 'why' };
+    const { cards } = questionPresentation(
+      run([reused], [answerTo(why, 'Because.'), answerTo(reused, 'The build.')]),
+      null,
+      null,
+    );
+    expect(cards.map(({ answer }) => answer)).toEqual(['The build.', 'Because.']);
+    expect(new Set(cards.map(({ key }) => key)).size).toBe(2);
+  });
+
+  it('carries the choices, and which questions only the candidate may answer', () => {
+    const combobox = field({ id: 'city', label: 'Which office?', elementRole: 'combobox' });
+    const { cards } = questionPresentation(run([why, visa, combobox]), null, null);
+    expect(cards.map(({ choices }) => choices)).toEqual([null, ['Yes', 'No'], null]);
+    expect(cards.map(({ screening }) => screening)).toEqual([false, true, false]);
+    // Prose can only go back into a plain text box.
+    expect(cards.map(({ refinable }) => refinable)).toEqual([true, false, false]);
+  });
+
+  it('has nothing to show before a run', () => {
+    expect(questionPresentation(null, page([why]), null)).toEqual({ cards: [], willStayBlank: [] });
+  });
+
+  describe('what will stay blank', () => {
+    const blank = (outcome: FillOutcome | null, live: DetectedField[] = []) =>
+      questionPresentation(
+        run([why, visa], [answerTo(why, ' ')]),
+        page(live),
+        outcome,
+      ).willStayBlank.map(({ fieldId }) => fieldId);
+
+    it('is every unanswered question, before the form is filled', () => {
+      expect(blank(null, [start])).toEqual(['why', 'visa', 'start']);
     });
-    const combobox = field({ id: 'q3', category: 'question', elementRole: 'combobox' });
-    const profileField = field({ id: 'p1', category: 'full_name' });
 
-    const result = questionPresentation(
-      run({ jobPageData: page([nativeQuestion, select, combobox, profileField]) }),
-      null,
-      null,
-    );
-
-    expect(result.refinableFieldIds).toEqual(new Set(['q1']));
-  });
-
-  it('the run snapshot wins for refinable ids once one exists, over the live detection', () => {
-    const fromRun = field({ id: 'from-run', category: 'question' });
-    const fromLive = field({ id: 'from-live', category: 'question' });
-
-    const result = questionPresentation(
-      run({ jobPageData: page([fromRun]) }),
-      page([fromLive]),
-      null,
-    );
-
-    expect(result.refinableFieldIds).toEqual(new Set(['from-run']));
-  });
-
-  it('falls back to live detection for refinable ids before any run exists', () => {
-    const fromLive = field({ id: 'from-live', category: 'question' });
-
-    const result = questionPresentation(null, page([fromLive]), null);
-
-    expect(result.refinableFieldIds).toEqual(new Set(['from-live']));
-  });
-
-  it('unfilledQuestions merges the run and live detection, de-duplicated by label', () => {
-    const answered = field({ id: 'answered', label: 'Answered already' });
-    const onlyInRun = field({ id: 'in-run', label: 'Only in run' });
-    const onlyLive = field({ id: 'in-live', label: 'Only live' });
-    const repeatedAcrossBoth = field({ id: 'repeated', label: 'Repeated question' });
-
-    const withRun = run({
-      jobPageData: page([answered, onlyInRun, repeatedAcrossBoth]),
-      answers: [
-        { fieldId: 'answered', question: 'Answered already', answer: 'Yes', sourceStoryIds: [] },
-      ],
+    it('is only what the fill never saw, once it has reported on the rest itself', () => {
+      expect(blank('incomplete')).toEqual([]);
+      expect(blank('incomplete', [why, start])).toEqual(['start']);
     });
-
-    const result = questionPresentation(withRun, page([repeatedAcrossBoth, onlyLive]), null);
-
-    expect(result.unfilledQuestions.map((f) => f.id).sort()).toEqual(
-      ['in-live', 'in-run', 'repeated'].sort(),
-    );
-  });
-
-  it('unfilledQuestions is empty with no run — nothing has been analyzed to leave unanswered', () => {
-    const result = questionPresentation(null, page([field()]), null);
-
-    expect(result.unfilledQuestions).toEqual([]);
-  });
-
-  it('unfilledRequiredQuestions narrows to the required ones only', () => {
-    const optional = field({ id: 'optional', label: 'Optional question', required: false });
-    const required = field({ id: 'required', label: 'Required question', required: true });
-
-    const result = questionPresentation(
-      run({ jobPageData: page([optional, required]) }),
-      null,
-      null,
-    );
-
-    expect(result.unfilledRequiredQuestions.map((f) => f.id)).toEqual(['required']);
-  });
-
-  it('hasNewApplicationQuestions is true only before Fill has reported and something is unfilled', () => {
-    const withUnfilled = run({ jobPageData: page([field()]) });
-
-    expect(questionPresentation(withUnfilled, null, null).hasNewApplicationQuestions).toBe(true);
-
-    const outcomes: FillOutcome[] = ['unverified', 'no-fields-detected', 'complete', 'incomplete'];
-    for (const outcome of outcomes) {
-      expect(questionPresentation(withUnfilled, null, outcome).hasNewApplicationQuestions).toBe(
-        false,
-      );
-    }
-  });
-
-  it('hasNewApplicationQuestions is false with nothing unfilled, regardless of outcome', () => {
-    const noQuestions = run({ jobPageData: page([]) });
-
-    expect(questionPresentation(noQuestions, null, null).hasNewApplicationQuestions).toBe(false);
   });
 });

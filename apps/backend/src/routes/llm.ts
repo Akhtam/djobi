@@ -3,16 +3,18 @@
  * Resource routes (`applications.ts`) and binary ones (`render-resume-pdf.ts`) live separately.
  */
 import {
-  AnalyzeApplicationRequestSchema,
   AnswerChatRequestSchema,
+  AnswerQuestionsRequestSchema,
   ExtractJobRequestSchema,
+  TailorResumeRequestSchema,
 } from '@djobi/shared';
 import { Hono } from 'hono';
 import type { z } from 'zod';
 import { jsonBody } from '../requestBody.js';
-import { analyzeApplication } from '../llm/analyzeApplication.js';
 import { answerChat } from '../llm/answerChat.js';
+import { answerQuestions } from '../llm/answerQuestions.js';
 import { extractJob } from '../llm/extractJob.js';
+import { tailorResume } from '../llm/tailorResume.js';
 
 export const llmRoutes = new Hono();
 
@@ -36,14 +38,15 @@ post('/extract-job', ExtractJobRequestSchema, (body, signal) =>
   extractJob(body.jobDescription, signal),
 );
 
-/**
- * The Analysis Step in one round trip: `extractJob`, then `tailorResume` and `answerQuestions` in
- * parallel (see `llm/analyzeApplication.ts`). `/extract-job` above serves the Log tab and
- * dashboard.
- */
-post('/analyze', AnalyzeApplicationRequestSchema, (body, signal) =>
-  analyzeApplication(body.jobDescription, body.profile, body.questions, signal),
+/** Tailors the resume to an already extracted job. */
+post('/tailor-resume', TailorResumeRequestSchema, (body, signal) =>
+  tailorResume(body.profile, body.jobInfo, signal),
 );
+
+/** Drafts answers for an already extracted job. */
+post('/answer-questions', AnswerQuestionsRequestSchema, async (body, signal) => ({
+  answers: await answerQuestions(body.profile, body.jobInfo, body.questions, signal),
+}));
 
 /**
  * One Ask-tab turn. Cold asks and refinements differ only in the body (`currentAnswer`, thread).

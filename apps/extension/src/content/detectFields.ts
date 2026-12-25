@@ -1,4 +1,10 @@
-import type { DetectedField, ElementRole, FieldCategory, FieldOption } from '@djobi/shared';
+import {
+  MAX_LABEL_LENGTH,
+  type DetectedField,
+  type ElementRole,
+  type FieldCategory,
+  type FieldOption,
+} from '@djobi/shared';
 import {
   associatedLabels,
   collapseWhitespace,
@@ -12,6 +18,8 @@ import {
   resolveIdRefs,
   type FieldElement,
 } from './pageSignals';
+import { autofillSource } from '../lib/fieldDisposition';
+import { isRendered, isVisible } from './visibility';
 import { choiceLabel, choicesIn, listboxFor, NATIVE_CHOICE_SELECTOR } from './detectedFieldDom';
 
 /** Whether a hidden `required` mirror of a custom widget sits inside this field's own wrapper. */
@@ -233,10 +241,11 @@ function fileFieldSignal(doc: Document, el: Element, signal: string): string {
 }
 
 /**
- * A `?`, or an imperative/question-style opener, marks an unmatched free-text field as a
+ * A `?`, or an imperative/question-style opener ("Please" aside), marks an unmatched free-text field as a
  * free-response question.
  */
-const QUESTION_SHAPE = /\?|^(why|how|what|describe|tell us|explain)\b/i;
+const QUESTION_SHAPE =
+  /\?|^(please\s+)?(why|how|what|describe|tell us|explain|provide|share|list (your|any|all|the))\b/i;
 
 /**
  * A label opening with an auxiliary verb or condition ("Are…", "Do…", "Have…", "If…") is a
@@ -381,8 +390,11 @@ function resolveSelectOptions(el: Element, tagger: FieldTagger): FieldOption[] |
  * keyword rule is a `question`. `options` stays undefined when the listbox isn't mounted yet.
  */
 function detectComboboxes(doc: Document, tagger: FieldTagger): DetectedField[] {
-  return Array.from(doc.querySelectorAll('[role="combobox"]')).map((el) => {
+  return Array.from(doc.querySelectorAll('[role="combobox"]')).flatMap((el) => {
     const { label, marked } = fieldNaming(getSignal(doc, el));
+    const category = classify(el, label, 'combobox');
+    // Not `isVisible`: react-select makes its input transparent once it holds a value.
+    if (autofillSource(category) === 'profile' && !isRendered(el)) return [];
     const { id, selector } = tagger.locate(el);
 
     return {
@@ -390,16 +402,13 @@ function detectComboboxes(doc: Document, tagger: FieldTagger): DetectedField[] {
       label,
       inputType: 'combobox',
       selector,
-      category: classify(el, label, 'combobox'),
+      category,
       required: getRequired(doc, el, marked),
       elementRole: 'combobox',
       options: resolveComboboxOptions(doc, el, tagger),
     };
   });
 }
-
-/** A signal long enough to be a page section rather than a question label is no signal at all. */
-const MAX_SIGNAL_LENGTH = 300;
 
 /**
  * The question a choice group answers: a `<legend>`, an `aria-labelledby` reference, or a preceding
@@ -409,12 +418,12 @@ function groupSignal(doc: Document, container: Element): string {
   const legend = container.querySelector('legend');
   if (legend) {
     const text = labelText(legend);
-    if (text) return text.slice(0, MAX_SIGNAL_LENGTH);
+    if (text) return text.slice(0, MAX_LABEL_LENGTH);
   }
 
   // `getSignal` already ignores generated ids (`GENERATED_ID`).
   const own = getSignal(doc, container);
-  if (own) return own.slice(0, MAX_SIGNAL_LENGTH);
+  if (own) return own.slice(0, MAX_LABEL_LENGTH);
 
   // The question as a plain element rendered just before the choices — either just outside the
   // container, or as its own first child (the shape a group with no grouping element takes).
@@ -439,7 +448,7 @@ function labelishText(candidates: Element[]): string | undefined {
   for (const candidate of candidates) {
     if (candidate.matches(CONTROL_SELECTOR) || candidate.querySelector(CONTROL_SELECTOR)) continue;
     const text = candidate.textContent?.trim();
-    if (text) return text.slice(0, MAX_SIGNAL_LENGTH);
+    if (text) return text.slice(0, MAX_LABEL_LENGTH);
   }
   return undefined;
 }
@@ -512,8 +521,9 @@ function detectChoiceGroups(
 
     for (const choice of choices) {
       claimed.add(choice);
-      if (isInstanceOf(choice, 'HTMLInputElement')) grouped.add(choice);
     }
+    // All of them, chosen or not: one that only mirrors ARIA choices isn't a field either.
+    for (const input of container.querySelectorAll(NATIVE_CHOICE_SELECTOR)) grouped.add(input);
     fields.push(field);
   }
 
@@ -556,6 +566,9 @@ function commonAncestor(elements: Element[]): Element | null {
   return null;
 }
 
+/** The box a captcha writes its own token into, on any site that uses one. */
+const CAPTCHA_RESPONSE = /^(g-recaptcha|h-captcha|cf-turnstile)-response/;
+
 /** Input types that carry no candidate-supplied data, so they're never a {@link DetectedField}. */
 const NON_DATA_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
 
@@ -569,10 +582,12 @@ const NON_DATA_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'im
  *   an attribute `MutationObserver` on the same document (`detect.ts` filters for this).
  * - **Return order is `[native…, comboboxes…, groups…]`**, not document order.
  * - **Ids are stable across scans** while the element lives; a page-supplied `id` wins, and
- *   remounted React widgets regenerate theirs (`matchAnswerToField` falls back to labels).
+ *   remounted React widgets regenerate theirs (`findAnswerForField` falls back to labels).
  * - **`options: undefined`** means choices unknown (listbox mounts on open); `[]` means none.
  * - **`required` depends partly on `label`**; `label` may be `''`.
  * - Superlinear cost — run on a settled DOM, not per keystroke.
+ * - **An invisible contact field isn't reported** (`visibility.ts`). Other invisible controls are:
+ *   upload inputs are usually hidden behind a button, and a later step's questions are worth drafting.
  * - Realm-safe: an `iframe.contentDocument` works (see {@link isInstanceOf}).
  */
 export function detectFields(doc: Document): DetectedField[] {
@@ -583,13 +598,14 @@ export function detectFields(doc: Document): DetectedField[] {
     .filter(
       (el) =>
         !NON_DATA_INPUT_TYPES.has(el.type) &&
+        !CAPTCHA_RESPONSE.test(el.name) &&
         !grouped.has(el) &&
         el.getAttribute('role') !== 'combobox' &&
         // A framework's hidden validation mirror isn't a field; `hasRequiredProxy` already took its
         // `required` for the real widget.
         !isRequiredProxy(el),
     )
-    .map((el): DetectedField => {
+    .flatMap((el): DetectedField[] => {
       const inputType = el.type;
       const signal = getSignal(doc, el);
       // A file input may be named by its group (see {@link fileFieldSignal}) while the required
@@ -598,18 +614,22 @@ export function detectFields(doc: Document): DetectedField[] {
         inputType === 'file' ? fileFieldSignal(doc, el, signal) : signal,
         signal,
       );
+      const category = classify(el, label, inputType);
+      if (autofillSource(category) === 'profile' && !isVisible(el)) return [];
       const { id, selector } = tagger.locate(el);
 
-      return {
-        id,
-        label,
-        inputType,
-        selector,
-        category: classify(el, label, inputType),
-        required: getRequired(doc, el, marked),
-        elementRole: 'native',
-        options: resolveSelectOptions(el, tagger),
-      };
+      return [
+        {
+          id,
+          label,
+          inputType,
+          selector,
+          category,
+          required: getRequired(doc, el, marked),
+          elementRole: 'native',
+          options: resolveSelectOptions(el, tagger),
+        },
+      ];
     });
 
   return [...nativeFields, ...detectComboboxes(doc, tagger), ...groupFields];

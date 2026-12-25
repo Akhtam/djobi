@@ -139,7 +139,11 @@ export const applications = pgTable(
     answers: jsonb('answers').notNull(),
     source: text('source').notNull().default('autofill'),
     stage: text('stage').notNull().default('applied'),
+    /** Every Stage and when it began, appended in the statement that changes `stage`. */
+    stageHistory: jsonb('stage_history').notNull().default([]),
     notes: jsonb('notes').notNull().default([]),
+    /** What the sent PDF printed around `tailoredResume`, so it can be rendered again. Nullable. */
+    resumeProfile: jsonb('resume_profile'),
     /**
      * Posting text and save-time provenance (`rawDescription`, `extractionVersion`,
      * `requirementEvidence`, `bulletProvenance`). Nullable; older rows aren't backfilled.

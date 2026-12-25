@@ -1,9 +1,7 @@
 /**
- * The Log tab, driven through the same `BackendClient` seam the rest of the panel's tests use.
- *
- * Nothing here goes near `applicationPipeline` or `tabStore` on purpose — that this flow needs
- * neither is the whole reason it's a separate tab, so a test that had to stub them would be
- * evidence the split had leaked.
+ * The Log tab, driven through the same `BackendClient` seam as the rest of the panel's tests. It
+ * needs neither `applicationPipeline` nor `tabStore`, so a test that has to stub them means the
+ * split has leaked.
  */
 import {
   baseResumeOf,
@@ -164,6 +162,7 @@ describe('the Log tab', () => {
         company: 'Acme',
         roleTitle: 'Senior Engineer',
         jobUrl: JOB_URL,
+        stage: 'applied',
         jobInfo,
         // The authored resume content straight through, without Profile-only selection controls.
         tailoredResume: manualResume,
@@ -271,11 +270,8 @@ describe('the Log tab', () => {
   });
 
   it('logs the application anyway when the duplicate lookup itself fails', async () => {
-    // The Duplicate Guard warns; it never gates. This flow used to run the lookup beside the
-    // extraction in one `Promise.all` and call the pair, so a backend that couldn't answer a
-    // *warning* reported the extraction as failed — throwing away a model call that had already
-    // succeeded and leaving the candidate unable to record an application they had made. The rule
-    // now lives in `@djobi/shared`'s `duplicateGuard.ts`, which resolves rather than rejects.
+    // The Duplicate Guard warns and never blocks. A failed lookup must not discard an extraction
+    // that succeeded, which is why `duplicateGuard.ts` resolves rather than rejects.
     const { saved } = stubBackend({ duplicateFailure: 'Failed to fetch' });
     // The guard's own warning; asserted where failing open is the subject, in
     // `background/applicationPipeline.test.ts`.
@@ -294,6 +290,45 @@ describe('the Log tab', () => {
     warn.mockRestore();
   });
 
+  it('saves a job for later without saying it was applied to', async () => {
+    const { saved } = stubBackend();
+    renderTab();
+    await extract();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for later' }));
+    await screen.findByText('Saved Senior Engineer at Acme for later.');
+    expect(saved).toMatchObject([{ stage: 'saved' }]);
+  });
+
+  it('marks a job that was saved for later as applied, and says that it will', async () => {
+    const { saved } = stubBackend();
+    client = {
+      ...client,
+      findApplicationDuplicates: async () => ({
+        count: 1,
+        latest: {
+          id: 'saved-1',
+          company: 'Acme',
+          roleTitle: 'Senior Engineer',
+          stage: 'saved',
+          createdAt: '2026-08-07T12:00:00.000Z',
+          appliedAt: null,
+        },
+      }),
+      setApplicationStage: vi.fn(async (id, stage) => ({ id, stage })),
+    };
+    renderTab();
+    await extract();
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'You saved this job on August 7, 2026. Logging it marks it as applied.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Log application' }));
+
+    await screen.findByText('Logged Senior Engineer at Acme.');
+    expect(client.setApplicationStage).toHaveBeenCalledWith('saved-1', 'applied', 'saved');
+    expect(saved).toEqual([]);
+  });
+
   it('warns about a job already logged, without blocking it', async () => {
     const { saved } = stubBackend({
       existing: [
@@ -307,6 +342,8 @@ describe('the Log tab', () => {
           answers: [],
           source: 'manual',
           stage: 'applied',
+          stageHistory: [],
+          resumeProfile: null,
           notes: [],
           rawDescription: null,
           extractionVersion: null,

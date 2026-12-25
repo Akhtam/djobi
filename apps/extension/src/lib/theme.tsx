@@ -48,6 +48,7 @@ export function useThemePreference() {
       current = false;
       chrome.storage.onChanged.removeListener(onChanged);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the starting theme once
   }, []);
 
   function toggleTheme() {

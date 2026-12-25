@@ -2,13 +2,13 @@
  * The panel shell: Profile bootstrap, the tab switch, and the question-card hand-off to the Ask
  * Tab. Each flow is tested in its own module.
  */
+import type { Profile } from '@djobi/shared';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { HttpError } from '../lib/callBackend';
 import { App } from './App';
 import {
-  JOB_DESCRIPTION,
-  clickAnalyze,
+  analyzeAndTailor,
   jobPageData,
   panelClient,
   panelRawClient,
@@ -88,9 +88,8 @@ describe('panel App', () => {
 
     render(<App client={panelClient()} />);
 
-    // A 401 that survives `withSessionRecovery`'s own adopt-and-retry means there is genuinely
-    // nothing to sign in with here — not the backend being unreachable, which is a different
-    // failure with a different fix and used to get the same generic copy regardless.
+    // A 401 that survives `withSessionRecovery`'s adopt-and-retry means there is nothing to sign in
+    // with, which needs different advice from an unreachable backend.
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/not signed in/i);
     expect(alert).not.toHaveTextContent(/backend/i);
@@ -125,8 +124,8 @@ describe('panel App', () => {
   });
 
   /**
-   * Extracting a posting on the Log tab is a model call. Unmounting the tab on a switch threw the
-   * result away, so glancing at the run in progress cost the candidate a re-paste and a re-extract.
+   * Extracting a posting on the Log tab is a model call, so switching tabs must not throw the
+   * result away.
    */
 
   it('keeps what was typed on the Log tab across a switch to Autofill and back', async () => {
@@ -158,7 +157,7 @@ describe('panel App', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Log' }));
@@ -188,7 +187,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Refine with AI' }));
@@ -221,7 +220,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -232,10 +231,8 @@ describe('panel App', () => {
   });
 
   it('moves the header pill with the tab it describes, from the click rather than from the store', async () => {
-    // The pill, the tab body and the footer are three readings of one run, and they used to be
-    // derived from two different things: the pill from the stored run, the body and footer from the
-    // reconciled status. So for the whole gap between a click and the background's own write the
-    // header said "Ready to fill" over a body that said "Filling…".
+    // The pill, the tab body and the footer must all read the reconciled status. The stored run
+    // lags a click until the background writes.
     const { resolveFill } = await stubChrome({
       tabUrl: 'https://jobs.lever.co/acme/1/apply',
       profile,
@@ -244,7 +241,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     expect(screen.getByText('Ready to fill')).toBeInTheDocument();
 
@@ -256,5 +253,53 @@ describe('panel App', () => {
 
     act(() => resolveFill());
     expect(await screen.findByText('Done')).toBeInTheDocument();
+  });
+
+  describe('when the profile changed on another page', () => {
+    const JOB_URL = 'https://boards.greenhouse.io/acme/jobs/1';
+
+    it('clears the no-profile screen once there is one', async () => {
+      const options = { tabUrl: JOB_URL, profile: null as Profile | null };
+      await stubChrome(options);
+      render(<App client={panelClient()} />);
+      await screen.findByText(/Set up your profile/);
+      options.profile = profile;
+      fireEvent.focus(window);
+      expect(await screen.findByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+    });
+
+    it('clears the signed-out screen after signing in, also on a tab switch', async () => {
+      const { activate } = await stubChrome({
+        tabUrl: JOB_URL,
+        profile,
+        profileFailures: [new HttpError('http', '/profile', 'GET /profile failed', 401), null],
+      });
+      render(<App client={panelRawClient()} />);
+      await screen.findByText(/You're not signed in/);
+      act(() => activate(1));
+      expect(await screen.findByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+      expect(screen.queryByText(/You're not signed in/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the profile it has when the check fails', async () => {
+      await stubChrome({ tabUrl: JOB_URL, profile, profileFailures: [null, 'down'] });
+      render(<App client={panelClient()} />);
+      await screen.findByRole('button', { name: 'Analyze' });
+      await act(async () => void fireEvent.focus(window));
+      expect(screen.getByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('puts the profile away when signing out', async () => {
+    await stubChrome({
+      tabUrl: null,
+      profile,
+      profileFailures: [null, new HttpError('http', '/profile', 'GET /profile failed', 401)],
+    });
+    render(<App client={panelRawClient()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByText(/You're not signed in/);
+    expect(screen.queryByRole('button', { name: 'Analyze' })).not.toBeInTheDocument();
   });
 });

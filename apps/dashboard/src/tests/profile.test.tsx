@@ -90,6 +90,25 @@ describe('account menu', () => {
     expect(screen.queryByText('You have unsaved changes.')).not.toBeInTheDocument();
   });
 
+  it('shows a retry, not an empty form, when the stored profile could not be loaded', async () => {
+    const working = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
+    let down = true;
+    const client = {
+      ...working,
+      getProfile: () =>
+        down ? Promise.reject(new Error('Backend unreachable')) : working.getProfile(),
+    };
+    const { user } = renderDashboard({ client, hash: '#/profile' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backend unreachable');
+    expect(screen.queryByRole('button', { name: 'Save profile' })).not.toBeInTheDocument();
+
+    down = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByLabelText('Full name')).toHaveValue(fixtureProfile.fullName);
+  });
+
   it('redirects to login when the upload itself hits a 401, same as any other route', async () => {
     const client = createFixtureDashboardClient(fixtureApplications, fixtureProfile);
     const { user } = renderDashboard({ client, hash: '#/profile' });

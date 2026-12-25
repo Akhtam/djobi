@@ -185,11 +185,9 @@ describe('extractJobDescription', () => {
   });
 
   it('reads a Rippling posting: no JSON-LD, no landmark element, conversational headings', () => {
-    // Every ingredient the scorer used to rely on is missing here, which is why this page returned
-    // nothing: Rippling ships no JobPosting JSON-LD, wraps the posting in a plain `div` rather than
-    // `main`/`article`, and titles its sections the way a person would speak instead of
-    // "Responsibilities"/"Qualifications". `.ATS_htmlPreview` is the one durable handle on the page
-    // — the rest of its classes are Emotion hashes.
+    // Rippling has none of the usual signals: no JobPosting JSON-LD, a plain `div` instead of
+    // `main`/`article`, and conversational section titles. `.ATS_htmlPreview` is the one durable
+    // handle; the other classes are Emotion hashes.
     document.body.innerHTML = `
       <div class="css-1nb1zny">
         <h2>Full Stack Product Engineer</h2>

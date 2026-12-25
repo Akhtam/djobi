@@ -3,9 +3,12 @@
  * and rollback behavior for these same controls lives in `application-mutations` instead — this
  * file is the happy-path UI.
  */
-import { screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { renderDashboard, tabTo } from './test-utils';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { HttpError } from '@djobi/http-client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFixtureDashboardClient, type DashboardClient } from '../lib/dashboardClient';
+import { fixtureApplications } from '../lib/fixtures';
+import { deferred, renderDashboard, tabTo } from './test-utils';
 
 describe('application detail', () => {
   beforeEach(() => {
@@ -223,13 +226,7 @@ describe('application detail', () => {
   });
 });
 
-/**
- * The posting the run actually analyzed, and what the resume had to show for its requirements.
- *
- * Both were already being written at every save (`raw_description`, `requirement_evidence`) and read
- * back nowhere outside the Analytics roll-up — the storage was paid for and bought nothing. These
- * are the tests for it being read where it answers a question about *this* application.
- */
+/** The posting the run analyzed, and what the resume had to show for its requirements. */
 describe('what the analysis read, and what it found', () => {
   beforeEach(() => {
     window.location.hash = '#/applications/app-brex';
@@ -243,7 +240,9 @@ describe('what the analysis read, and what it found', () => {
     await screen.findByRole('heading', { name: 'Brex · Infrastructure · Remote (US)' });
     await user.click(screen.getByRole('tab', { name: 'Posting' }));
 
-    expect(screen.getByText(/We are looking for a Senior Frontend Engineer/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/We are looking for a Senior Frontend Engineer/),
+    ).toBeInTheDocument();
   });
 
   it('says the posting was not kept, for a row saved before it was stored', async () => {
@@ -253,7 +252,72 @@ describe('what the analysis read, and what it found', () => {
     await screen.findByRole('heading', { name: /Sonar/ });
     await user.click(screen.getByRole('tab', { name: 'Posting' }));
 
-    expect(screen.getByText(/saved before the posting text was kept/i)).toBeInTheDocument();
+    expect(await screen.findByText(/saved before the posting text was kept/i)).toBeInTheDocument();
+  });
+
+  /** The Posting tab opened over a client whose posting request the test controls. */
+  async function openPosting(getPostingText: DashboardClient['getPostingText']) {
+    const client = { ...createFixtureDashboardClient(fixtureApplications), getPostingText };
+    const { user } = renderDashboard({ client });
+    await user.click(await screen.findByRole('tab', { name: 'Posting' }));
+    return user;
+  }
+
+  it('fetches the posting only once its tab is opened', async () => {
+    const getPostingText = vi.fn(() => Promise.resolve('The posting'));
+    const client = { ...createFixtureDashboardClient(fixtureApplications), getPostingText };
+    const { user } = renderDashboard({ client });
+    const tab = await screen.findByRole('tab', { name: 'Posting' });
+    expect(getPostingText).not.toHaveBeenCalled();
+
+    await user.click(tab);
+
+    expect(await screen.findByText('The posting')).toBeInTheDocument();
+    expect(getPostingText).toHaveBeenCalledExactlyOnceWith('app-brex');
+  });
+
+  it('says the posting is loading rather than that none was kept', async () => {
+    const posting = deferred<string | null>();
+    await openPosting(() => posting.promise);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading the posting…');
+    expect(screen.queryByText(/saved before the posting text/i)).not.toBeInTheDocument();
+
+    posting.resolve('The posting');
+    expect(await screen.findByText('The posting')).toBeInTheDocument();
+  });
+
+  it('offers another try when the posting could not be loaded', async () => {
+    const getPostingText = vi
+      .fn<DashboardClient['getPostingText']>()
+      .mockRejectedValueOnce(new Error('Backend unreachable'))
+      .mockResolvedValueOnce('The posting');
+    const user = await openPosting(getPostingText);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backend unreachable');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('The posting')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('asks for a sign-in when the session ended before the posting was opened', async () => {
+    await openPosting(() =>
+      Promise.reject(new HttpError('http', '/applications/app-brex', 'failed (401)', 401)),
+    );
+
+    expect(await screen.findByLabelText(/password/i)).toBeInTheDocument();
+  });
+
+  it('ignores an answer for an application that is no longer the one on screen', async () => {
+    const brex = deferred<string | null>();
+    await openPosting((id) => (id === 'app-brex' ? brex.promise : Promise.resolve(null)));
+
+    window.location.hash = '#/applications/app-sonar';
+    expect(await screen.findByText(/saved before the posting text/i)).toBeInTheDocument();
+    await act(async () => brex.resolve('The Brex posting'));
+
+    expect(screen.queryByText('The Brex posting')).not.toBeInTheDocument();
   });
 
   it('badges a requirement the resume could not evidence', async () => {
@@ -295,5 +359,86 @@ describe('what the analysis read, and what it found', () => {
     expect(screen.getByText('Deep JVM experience').closest('li')).not.toHaveTextContent(
       /Unconfirmed|No evidence|Dropped from resume|Skill only/,
     );
+  });
+});
+
+describe('stage history and waiting', () => {
+  const day = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * day).toISOString();
+  const waiting = {
+    ...structuredClone(fixtureApplications[0]!),
+    id: 'app-waiting',
+    stage: 'applied' as const,
+    createdAt: ago(50),
+    stageHistory: [
+      { stage: 'saved' as const, at: ago(50) },
+      { stage: 'applied' as const, at: ago(45) },
+    ],
+  };
+
+  it('shows how the application got to its stage, a change just made included', async () => {
+    const client = createFixtureDashboardClient([waiting]);
+    const { user } = renderDashboard({ client, hash: '#/applications/app-waiting' });
+    const history = await screen.findByRole('list', { name: 'Stage history' });
+    expect(
+      within(history)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([expect.stringMatching(/^Saved/), expect.stringMatching(/^Applied/)]);
+
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Application stage' }),
+      'phone_screen',
+    );
+    await waitFor(() => expect(within(history).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(history).getAllByRole('listitem')[2]).toHaveTextContent(/^Phone screen/);
+  });
+
+  it('offers to close a wait that has gone on for over a month, here and in the list', async () => {
+    const client = createFixtureDashboardClient([waiting]);
+    const { user } = renderDashboard({ client });
+    expect(await screen.findByText('45 days without a reply')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: waiting.roleTitle }));
+
+    await user.click(await screen.findByRole('button', { name: 'Mark as no reply' }));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Application stage' })).toHaveValue('no_reply'),
+    );
+    expect(screen.queryByText('45 days without a reply')).not.toBeInTheDocument();
+  });
+});
+
+describe('the PDF that was sent', () => {
+  beforeEach(() => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:sent'), revokeObjectURL: vi.fn() });
+  });
+
+  const open = async (sent: () => Promise<ArrayBuffer | null>) => {
+    const getSentResume = vi.fn(sent);
+    const client = { ...createFixtureDashboardClient(fixtureApplications), getSentResume };
+    const { user } = renderDashboard({ client, hash: '#/applications/app-brex' });
+    await user.click(await screen.findByRole('tab', { name: 'Materials' }));
+    await user.click(screen.getByRole('button', { name: 'Show the PDF you sent' }));
+    expect(getSentResume).toHaveBeenCalledWith('app-brex');
+  };
+
+  it('is rendered again on request', async () => {
+    await open(() => Promise.resolve(new Uint8Array([37, 80, 68, 70]).buffer));
+    expect(await screen.findByTitle('Resume as sent')).toHaveAttribute('src', 'blob:sent');
+  });
+
+  it('says so when no resume was attached through djobi', async () => {
+    await open(() => Promise.resolve(null));
+    expect(await screen.findByText(/has no resume on record as sent/)).toBeInTheDocument();
+  });
+
+  it('says so when it could not be rendered', async () => {
+    await open(() => Promise.reject(new Error('down')));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn’t render/);
+  });
+
+  it('asks to sign in again on a 401', async () => {
+    await open(() => Promise.reject(new HttpError('http', '/applications', 'failed (401)', 401)));
+    expect(await screen.findByLabelText(/password/i)).toBeInTheDocument();
   });
 });

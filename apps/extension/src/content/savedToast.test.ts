@@ -6,7 +6,21 @@ function hosts(): Element[] {
   return Array.from(document.querySelectorAll('#djobi-saved-toast'));
 }
 
+/** The toast's text, caught as its closed root is created. */
+function textOf(state: 'applied' | 'unconfirmed'): string {
+  const attach = vi.spyOn(Element.prototype, 'attachShadow');
+  showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer', state });
+  const root = attach.mock.results[0]!.value as ShadowRoot;
+  attach.mockRestore();
+  return root.querySelector('.toast')!.textContent!;
+}
+
 describe('showSavedToast', () => {
+  it('only claims the job was applied to when that is known', () => {
+    expect(textOf('applied')).toContain('as applied');
+    expect(textOf('unconfirmed')).toContain('once the site confirms');
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -17,7 +31,7 @@ describe('showSavedToast', () => {
   });
 
   it('puts a toast on the page naming the company and role that were saved', () => {
-    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer' });
+    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer', state: 'applied' });
 
     expect(hosts()).toHaveLength(1);
     // A closed root is deliberately unreachable from the page; reading it back through the return
@@ -26,7 +40,7 @@ describe('showSavedToast', () => {
   });
 
   it('removes itself once it has been up long enough to read', () => {
-    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer' });
+    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer', state: 'applied' });
 
     vi.advanceTimersByTime(5_000);
 
@@ -34,8 +48,8 @@ describe('showSavedToast', () => {
   });
 
   it('replaces the toast already up rather than stacking a second one in the corner', () => {
-    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer' });
-    showSavedToast(document, { company: 'Otter', roleTitle: 'Backend Engineer' });
+    showSavedToast(document, { company: 'Brex', roleTitle: 'Staff Engineer', state: 'applied' });
+    showSavedToast(document, { company: 'Otter', roleTitle: 'Backend Engineer', state: 'applied' });
 
     expect(hosts()).toHaveLength(1);
   });

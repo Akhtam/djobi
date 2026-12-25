@@ -144,7 +144,7 @@ export const PROFILE_SECTIONS: readonly [
     readonly anchor: 'section-screening';
     readonly label: 'Screening';
     readonly title: 'Screening answers';
-    readonly hint: 'The questions almost every application asks. Anything answered here is filled in directly — the AI is never asked to guess it. Leave a row blank to let it be drafted as usual.';
+    readonly hint: 'The questions almost every application asks. Anything answered here is filled in directly. The AI is never asked to guess these, so a row you leave blank is left for you to answer on each form.';
     readonly group: 'prep';
     readonly body: 'fields';
   },
@@ -268,7 +268,7 @@ export const PROFILE_SECTIONS: readonly [
     anchor: 'section-screening',
     label: 'Screening',
     title: 'Screening answers',
-    hint: 'The questions almost every application asks. Anything answered here is filled in directly — the AI is never asked to guess it. Leave a row blank to let it be drafted as usual.',
+    hint: 'The questions almost every application asks. Anything answered here is filled in directly. The AI is never asked to guess these, so a row you leave blank is left for you to answer on each form.',
     group: 'prep',
     body: 'fields',
   },

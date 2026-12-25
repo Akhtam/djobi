@@ -8,7 +8,10 @@ vi.mock('./client.js', async () => {
   const { drizzle } = await import('drizzle-orm/pglite');
   const schema = await import('./schema.js');
   const integrationClient = new PGlite();
-  return { db: drizzle(integrationClient, { schema }), integrationClient };
+  const { migrate } = await import('drizzle-orm/pglite/migrator');
+  const db = drizzle(integrationClient, { schema });
+  const applyMigrations = () => migrate(db, { migrationsFolder: 'src/db/migrations' });
+  return { db, integrationClient, applyMigrations };
 });
 
 const {
@@ -21,41 +24,14 @@ const {
   replaceSnapshot: updateApplication,
   setStage: updateApplicationStage,
 } = (await import('./postgresApplicationStore.js')).postgresApplicationStore;
-const { integrationClient } = (await import('./client.js')) as unknown as {
+const { integrationClient, applyMigrations } = (await import('./client.js')) as unknown as {
   integrationClient: PGlite;
+  applyMigrations: () => Promise<void>;
 };
 
 beforeAll(async () => {
+  await applyMigrations();
   await integrationClient.exec(`
-    CREATE TABLE applications (
-      -- Mirrors \`db/schema.ts\`, including the default: the repository writes rows without an id,
-      -- as production does, and a fixture table that omitted it could only be inserted into by
-      -- tests that supplied one — which is how this table came to be exercised by reads alone.
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      -- No default, matching \`db/schema.ts\`: every real insert supplies a real \`userId\` now that
-      -- the store takes one, so the fixture \`INSERT\` below lists it explicitly instead.
-      user_id uuid NOT NULL,
-      company text NOT NULL,
-      role_title text NOT NULL,
-      job_url text NOT NULL,
-      job_info jsonb NOT NULL,
-      tailored_resume jsonb NOT NULL,
-      answers jsonb NOT NULL,
-      job_key text,
-      source text NOT NULL DEFAULT 'autofill',
-      stage text NOT NULL DEFAULT 'applied',
-      notes jsonb NOT NULL DEFAULT '[]'::jsonb,
-      raw_description text,
-      extraction_version text,
-      requirement_evidence jsonb,
-      bullet_provenance jsonb,
-      idempotency_key text,
-      created_at timestamp with time zone NOT NULL DEFAULT now()
-    );
-
-    CREATE UNIQUE INDEX applications_user_idempotency_key_idx
-      ON applications (user_id, idempotency_key);
-
     INSERT INTO applications
       (id, user_id, company, role_title, job_url, job_key, job_info, tailored_resume, answers,
        stage, created_at)
@@ -85,6 +61,7 @@ const newestForJob1 = {
     roleTitle: 'Engineer II',
     stage: 'onsite',
     createdAt: '2026-02-01T00:00:00.000Z',
+    appliedAt: '2026-02-01T00:00:00.000Z',
   },
 };
 
@@ -96,9 +73,8 @@ describe('getApplicationDuplicateSummary integration', () => {
   });
 
   /**
-   * The case exact-URL matching missed, and the reason `job_key` exists: the same posting reached
-   * through an ad link or from the application screen used to read as a new job and cost a full
-   * re-analysis. Each of these normalizes onto the stored key.
+   * Why `job_key` exists: the same posting reached through an ad link or from the application
+   * screen has a different URL. Each of these normalizes onto the stored key.
    */
   it.each([
     ['tracking parameters', 'https://example.com/jobs/1?utm_source=newsletter&gh_src=board'],
@@ -130,6 +106,7 @@ describe('getApplicationDuplicateSummary integration', () => {
         roleTitle: 'Analyst',
         stage: 'rejected',
         createdAt: '2026-03-01T00:00:00.000Z',
+        appliedAt: '2026-03-01T00:00:00.000Z',
       },
     });
   });
@@ -333,11 +310,8 @@ describe('postgresApplicationStore integration', () => {
   });
 
   /**
-   * The append is one `notes || …` statement rather than a read, a push and a write. Two notes
-   * added close together — the dashboard open in two tabs, or a double-submitted form — both read
-   * the same array under read-modify-write and the second write silently discards the first. That
-   * is exactly the loss an append-only log exists to prevent, so the concatenation happens in
-   * Postgres.
+   * Two notes added close together must both survive. Under read-modify-write each request reads
+   * the same array, and the second write drops the first note.
    */
   it('keeps both notes when two are appended concurrently', async () => {
     const { id } = await saveApplication(
