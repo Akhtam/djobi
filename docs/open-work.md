@@ -30,7 +30,11 @@ What is unbuilt, unverified or undecided. Delete an entry when it's done.
   per role.
 - **SmartRecruiters and Workable schema lookups**, which come from documentation only.
 - **Ashby re-mounts:** whether `data-djobi-id` survives one. If not, only the label fallback in
-  `matchAnswerToField` recovers the answers.
+  `findAnswerForField` recovers the answers.
+- **Submission confirmation** (`content/submissionConfirmation.ts`) on real ATS pages: its wording is
+  English only, and only fixtures exercise it.
+- **The two-step flow in Chrome:** Analyze, Tailor, Quick fill, a form with several pages, and a real
+  submission.
 - **Gem (`jobs.gem.com`):** nothing shows that a posting fills. Its inputs have no `id`, `name`,
   `placeholder` or label, and may revert written values.
 

@@ -23,8 +23,9 @@ import {
  * Routes one coordination message, using `lib/tabStore/` as the hand-off point, and returns the
  * task so the listener can log a terminal rejection.
  *
- * Some messages resolve with a reply (see `messageListener.ts`). Tailor/Fill/Save resolve as soon as `runClaim.ts` decides the claim, while the
- * step keeps running; they never reject — a fault before the claim resolves as a refusal.
+ * Some messages resolve with a reply (see `messageListener.ts`). Tailor/Fill/Save resolve as soon as
+ * `runClaim.ts` decides the claim, while the step keeps running; they never reject — a fault before
+ * the claim resolves as a refusal.
  *
  * `deps` is the pipeline seam, so tests drive the same dispatch with fakes.
  */

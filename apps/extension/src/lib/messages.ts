@@ -296,8 +296,8 @@ export type CheckRunMessage = ZodTypeOf<typeof CheckRunMessageSchema>;
  * **Notification-only by default**: steps must outlive their sender, so progress is read from
  * `lib/tabStore/pipelineRun.ts`, not replies. Exceptions — because a refusal writes nothing to
  * observe — are `UPDATE_RUN` ({@link UpdateRunResult}), the `START_*` messages that claim a run
- * ({@link ClaimResult}), and `SAVE_FOR_LATER` and `QUICK_FILL`, which are no pipeline step. Background -> content request/response messages live in
- * `lib/pageClient.ts`.
+ * ({@link ClaimResult}), and `SAVE_FOR_LATER` and `QUICK_FILL`, which are no pipeline step. Background ->
+ * content request/response messages live in `lib/pageClient.ts`.
  */
 export const TypedMessageSchema = z.discriminatedUnion('type', [
   ReportJobPageMessageSchema,

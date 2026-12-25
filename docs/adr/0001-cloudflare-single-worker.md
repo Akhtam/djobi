@@ -25,7 +25,7 @@ Deploy both as one Worker on one origin:
 - A static-assets binding serves `apps/dashboard/dist` with
   `not_found_handling: single-page-application`.
 - Every backend route goes to the Hono app. Only `/api/auth/*` lives under `/api`, and a packaged extension
-  also calls `/analyze`, `/answer-chat`, `/render-resume-pdf` and the rest on this origin, so forwarding
+  also calls `/tailor-resume`, `/answer-questions`, `/answer-chat` and the rest on this origin, so forwarding
   only the prefixes in `docker/dashboard.nginx.conf` is not enough. `/healthz` must answer too.
 
 `apps/backend/src/index.ts` stays as the Node server for local development and Docker.

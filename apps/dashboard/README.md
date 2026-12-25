@@ -11,7 +11,7 @@ pnpm dev:dashboard
 ```
 
 Port 5174, because 5173 is the extension dev server's `strictPort` and both usually run at once.
-`vite.config.ts` proxies `/api`, `/applications`, `/profile` and `/extract-job` onto this dev server's own origin,
+`vite.config.ts` proxies `/api`, `/applications`, `/profile`, `/extract-job` and `/render-resume-pdf` onto this dev server's own origin,
 so the browser sees every backend call as same-origin — without it the session cookie is a
 third-party cookie Chrome silently drops, which reads as "sign-in succeeded, then every request
 401s."
@@ -51,11 +51,11 @@ flowchart LR
   shell --> hashRoute("useHashRoute<br/>filters + shown in URL")
   shell --> store("useApplicationStore<br/>applications[] (one copy)<br/>mutate: apply / write / reconcile / rollback")
   store --> client("dashboardClient<br/>createHttpTransport · baseUrl '' · credentials include<br/>createFixtureDashboardClient (tests)")
-  client -- "fetch via proxy" --> backend(["backend<br/>/applications · /profile · /extract-job · /api/auth"])
+  client -- "fetch via proxy" --> backend(["backend<br/>/applications · /profile · /extract-job<br/>/render-resume-pdf · /api/auth"])
 
   subgraph views["Lazy views (route → chunk)"]
     list("ApplicationsList<br/>#/ · search · stage · sort<br/>load more (20)<br/>NewApplication (@djobi/manual-log)")
-    detail("ApplicationDetail<br/>#/applications/:id<br/>StageSelect · NotesLog · AddNoteForm<br/>PostingText · RequirementList · delete")
+    detail("ApplicationDetail<br/>#/applications/:id<br/>StageSelect · stage history · NoReplySuggestion<br/>NotesLog · AddNoteForm · SentResume<br/>PostingText · RequirementList · delete")
     analytics("Analytics<br/>#/analytics?range&stage<br/>keyword gaps · RequirementsPanel<br/>useRemoteProfile")
     profile("Profile<br/>#/profile<br/>@djobi/profile-editor · resume upload")
     auth("Login · SignUp<br/>#/login?from · #/signup<br/>/api/auth/sign-*")
@@ -63,7 +63,7 @@ flowchart LR
 
   shell -- "renders by route.name" --> views
   store --> list & detail & analytics
-  client -- "posting text, when its tab opens" --> detail
+  client -- "posting text, when its tab opens<br/>sent PDF, on request" --> detail
   client -- "Profile" --> analytics & profile
   client -- "extract job · duplicate check" --> list
   client -- "sign in · sign up" --> auth
@@ -106,6 +106,7 @@ is written against the interface, never against `fetch`.
 | --------------------------- | --------------------------------------------------------- |
 | `listApplications`          | `GET /applications`                                       |
 | `getPostingText`            | `GET /applications/:id`                                   |
+| `getSentResume`             | `GET /applications/:id`, then `POST /render-resume-pdf`   |
 | `extractJob`                | `POST /extract-job`                                       |
 | `createApplication`         | `POST /applications`                                      |
 | `findApplicationDuplicates` | `GET /applications?jobUrl=...&response=compact`           |

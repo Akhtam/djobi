@@ -25,20 +25,22 @@ Every object schema is exported as both the zod value (`FooSchema`) and its infe
 - **`TailoredResumeSchema`** — `tailorResume`'s output: the Profile's full skills list plus tailored
   `workExperience[]`. `baseResumeOf` projects a Profile into it untailored (the Base Resume).
 - **`QuestionAnswerSchema`** — one drafted answer; `sourceStoryIds[]` names the stories used.
-- **`ApplicationStageSchema`** — `applied → rejected_ats → phone_screen → onsite → offer → rejected`,
-  in picker order. There is no draft/submitted status: nothing in the flow can observe a real
-  submission.
+- **`ApplicationStageSchema`** — `saved`, `applied`, `no_reply`, `rejected_ats`, `phone_screen`,
+  `onsite`, `offer`, `rejected`, in picker order. **`StageChangeSchema`** is one entry of the Stage
+  History.
+- **`ResumeProfileSchema`** — the part of the Profile a resume PDF prints; an Application keeps it so
+  the PDF that was sent can be rendered again.
 - **`NoteSchema` / `NewNoteSchema`** — append-only notes log entries; `id`/`createdAt` are
   server-assigned.
 - **`ApplicationSchema` / `NewApplicationSchema` / `ApplicationSnapshotSchema`** — the persisted row;
   the `POST /applications` body (`stage`/`notes` defaulted, `extractionVersion` stamped); and the
-  `PATCH /applications/:id` body, which omits `source`/`stage`/`notes` so a re-save never overwrites
+  `PATCH /applications/:id` body, which omits `source`/`stage`/`stageHistory`/`notes` so a re-save never overwrites
   provenance or tracking.
 
 ### `wire.ts` — route contracts
 
 One schema per route body/response, shared so a field can't be silently stripped by a route's
-private copy. Includes Better Auth's sign-in/up/out shapes, `/analyze`, `/answer-chat`, profile and
+private copy. Includes Better Auth's sign-in/up/out shapes, `/extract-job`, `/tailor-resume`, `/answer-questions`, `/answer-chat`, profile and
 application routes, and `BackendErrorBodySchema` (`{ error, code? }`, where `code` is currently only
 `'invalid-model-output'`). Application routes accept `response=compact` for small acknowledgements;
 without it they return full rows.
@@ -48,7 +50,7 @@ without it they return full rows.
 A Detected Field and the rules for getting an answer back onto it: `FieldCategorySchema`,
 `ElementRoleSchema` (how `fillForm.ts` interacts), `FieldOptionSchema` (label plus nullable
 selector), `parseDetectedFields` (drops entries from an older extension build rather than failing
-the batch), and `optionFor`/`matchAnswerToField` — where **an ambiguous match is no match**.
+the batch), and `optionFor`/`findAnswerForField` — where **an ambiguous match is no match**.
 
 ### `labelMatching.ts`
 

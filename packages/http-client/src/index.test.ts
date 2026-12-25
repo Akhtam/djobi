@@ -302,10 +302,10 @@ describe('createHttpTransport', () => {
     const client = createHttpTransport({ baseUrl: '', fetch: fetchImpl, timeoutMs: 10_000 });
 
     const error = await client
-      .json('/analyze', Schema, { method: 'POST', body: {}, timeoutMs: 20 })
+      .json('/tailor-resume', Schema, { method: 'POST', body: {}, timeoutMs: 20 })
       .catch((e: unknown) => e);
 
-    expect(error).toMatchObject({ kind: 'timeout', path: '/analyze' });
+    expect(error).toMatchObject({ kind: 'timeout', path: '/tailor-resume' });
     // Named in the message too, so a log says which deadline was actually in force.
     expect((error as HttpError).message).toContain('within 0s');
   });

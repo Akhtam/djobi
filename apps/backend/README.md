@@ -41,14 +41,14 @@ flowchart TB
   csrf --> authRoutes("/api/auth/*<br/>auth.handler (public)")
   csrf --> requireAuth("deps.requireAuth<br/>401 or userId")
 
-  requireAuth --> llmRoutes("routes/llm.ts (jsonBody(zod) + signal)<br/>/extract-job → extractJob<br/>/analyze → analyzeApplication<br/>/answer-chat → answerChat")
+  requireAuth --> llmRoutes("routes/llm.ts (jsonBody(zod) + signal)<br/>/extract-job → extractJob<br/>/tailor-resume → tailorResume<br/>/answer-questions → answerQuestions<br/>/answer-chat → answerChat")
   requireAuth --> profileRoute("routes/profile.ts<br/>GET/POST /profile<br/>/profile/extract-resume → extractResume")
   requireAuth --> appRoutes("routes/applications.ts<br/>store param + c.get('userId')")
   requireAuth --> renderRoute("routes/render-resume-pdf.ts<br/>pdf/renderResume · @libpdf/core<br/>Noto Sans · DENSITY_STEPS")
 
-  llmRoutes --> analyze("/analyze internals<br/>1. extractJob(jd) → normalizeRequirementImportance<br/>2. Promise.all([<br/>tailorResume → reconcileResume + verifyBulletRewrite,<br/>answerQuestions (1 call/question, ≤8 at once)<br/>])")
-  llmRoutes --> structured
-  analyze -.-> structured
+  checks("after the model<br/>extractJob → normalizeRequirementImportance<br/>tailorResume → reconcileResume + verifyBulletRewrite<br/>answerQuestions: 1 call/question, ≤8 at once")
+  llmRoutes --> checks
+  checks -.-> structured
   profileRoute --> structured("llm/structuredCall.ts<br/>routing.ts → model + maxTokens<br/>cachedPrefix (stable text first)<br/>generateObject(schema, abortSignal)<br/>provider: require_parameters · data_collection deny<br/>anthropic/* → anthropic, claude-on-aws only<br/>retry once if no object & retryable<br/>log: tokens · cost · provider")
   structured --> openrouter(["OpenRouter"])
 
@@ -69,7 +69,7 @@ flowchart TB
   class healthz,authRoutes external
   class requireAuth worker
   class llmRoutes,profileRoute,appRoutes,renderRoute http
-  class analyze,structured ui
+  class checks,structured ui
   class openrouter external
   class stores data
   class errors danger
@@ -88,26 +88,27 @@ own responses, and a Hono `HTTPException` (none is thrown by this app today) is 
 
 | Route                                                                    | Kind | Model / store                                                  | Called by                                                          |
 | ------------------------------------------------------------------------ | ---- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `POST /analyze`                                                          | LLM  | flash-lite, then sonnet-5 ×2 in parallel                       | extension Analysis Step                                            |
-| `POST /extract-job`                                                      | LLM  | gemini-3.1-flash-lite · 4096 tok                               | extension Log tab, dashboard New Application                       |
+| `POST /tailor-resume`                                                    | LLM  | claude-sonnet-5                                                | extension Tailor Step                                              |
+| `POST /answer-questions`                                                 | LLM  | claude-sonnet-5, one call per question                         | extension Tailor Step                                              |
+| `POST /extract-job`                                                      | LLM  | gemini-3.1-flash-lite · 4096 tok                               | extension Analysis Step, Log tab; dashboard New Application        |
 | `POST /answer-chat`                                                      | LLM  | claude-sonnet-5 · 4096 tok                                     | extension Ask tab                                                  |
 | `POST /profile/extract-resume`                                           | LLM  | unpdf → flash-lite · 4096 tok · 5 MB cap                       | extension options page, dashboard Profile                          |
 | `GET`/`POST /profile`                                                    | DB   | profiles upsert on `user_id`                                   | extension panel, options, Save Step; dashboard                     |
 | `GET /applications`                                                      | DB   | `list` (no posting text)                                       | dashboard                                                          |
 | `GET /applications?jobUrl=…&response=compact`                            | DB   | `duplicateSummary` by `job_key` (+ exact `job_url`)            | Duplicate Guard: Analysis Step, Log tab, dashboard New Application |
-| `GET /applications/:id`                                                  | DB   | `byId`                                                         | dashboard Posting tab                                              |
+| `GET /applications/:id`                                                  | DB   | `byId`                                                         | dashboard Posting tab, sent PDF                                    |
 | `POST /applications` (+ `idempotency-key`)                               | DB   | `ON CONFLICT (user_id, idempotency_key)` re-saves the snapshot | Save Step, Log tab, dashboard New Application                      |
 | `PATCH /applications/:id`                                                | DB   | `replaceSnapshot` (keeps stage, notes, source)                 | Save Step re-save                                                  |
 | `PATCH /applications/:id/stage`                                          | DB   | `setStage`                                                     | dashboard                                                          |
 | `POST /applications/:id/notes`, `DELETE /applications/:id/notes/:noteId` | DB   | `appendNote` / `deleteNote`                                    | dashboard                                                          |
 | `DELETE /applications/:id`                                               | DB   | `deleteApplication`                                            | dashboard                                                          |
-| `POST /render-resume-pdf`                                                | PDF  | `@libpdf/core`                                                 | Fill Step, panel resume preview                                    |
+| `POST /render-resume-pdf`                                                | PDF  | `@libpdf/core`                                                 | Fill Step, panel resume preview, dashboard sent PDF                |
 | `GET /healthz`                                                           | —    | `{ ok: true }`                                                 | Docker Compose healthcheck                                         |
 | `* /api/auth/*`                                                          | auth | Better Auth                                                    | dashboard and extension sign-in/up/out                             |
 
 ## Data model
 
-`db/schema.ts` · Drizzle migrations `0000`–`0012`
+`db/schema.ts` · Drizzle migrations `0000`–`0013`
 
 ```mermaid
 ---
@@ -175,7 +176,8 @@ erDiagram
     text job_url
     text job_key "derived server-side"
     text source "autofill or manual"
-    text stage "applied ... rejected"
+    text stage "saved ... rejected"
+    jsonb stage_history "array of stage, at"
     jsonb job_info
     jsonb tailored_resume
     jsonb answers
@@ -184,6 +186,7 @@ erDiagram
     text extraction_version
     jsonb requirement_evidence
     jsonb bullet_provenance
+    jsonb resume_profile "as printed on the sent PDF"
     text idempotency_key
     timestamp created_at
   }
@@ -194,10 +197,14 @@ erDiagram
 - **`applications` indexes:** `(user_id, job_url, created_at DESC)`,
   `(user_id, job_key, created_at DESC)`, `(user_id, created_at DESC)`, and unique
   `(user_id, idempotency_key)`.
-- **`stage`:** `applied` → `rejected_ats` → `phone_screen` → `onsite` → `offer` → `rejected`.
+- **`stage`:** `saved` · `applied` · `no_reply` · `rejected_ats` · `phone_screen` · `onsite` · `offer` ·
+  `rejected`. `stage_history` gets an entry whenever it changes, in the same statement; rows older than
+  the column have an empty one.
+- **`resume_profile`** is the part of the Profile printed on the PDF that was sent. With
+  `tailored_resume` it renders that PDF again. Null when djobi attached no resume.
 
 Applications store _snapshots_ as jsonb, so an old row still reads correctly after prompts or schemas
-change. `PATCH /applications/:id` can never overwrite `stage`, `notes` or `source`: tracking data and
+change. `PATCH /applications/:id` can never overwrite `stage`, `stage_history`, `notes` or `source`: tracking data and
 provenance live outside the editable snapshot. Notes are added with `POST …/notes` and removed one at
 a time with `DELETE …/notes/:noteId`.
 
@@ -222,9 +229,9 @@ binds `$HOST` (default `127.0.0.1`; Docker Compose sets `0.0.0.0`) on `$PORT` (d
 
 ## Debugging
 
-`pnpm dev:backend` logs one line per request (`--> POST /analyze 200 5123ms`), and `app.onError` logs
-every uncaught failure with method, path and stack. The extension's Analysis Step is a single
-`POST /analyze`; the Log tab and dashboard call `/extract-job` alone. A 500 from `/analyze` is
+`pnpm dev:backend` logs one line per request (`--> POST /tailor-resume 200 5123ms`), and `app.onError` logs
+every uncaught failure with method, path and stack. The extension's Analysis Step calls
+`/extract-job`, and its Tailor Step `/tailor-resume` and `/answer-questions`. A 500 from any of them is
 usually a missing `OPENROUTER_API_KEY`.
 
 To step through code, start with an inspector: `pnpm dev:backend:debug` (`tsx watch --inspect`), or
@@ -233,7 +240,7 @@ debugger. Then attach from `chrome://inspect`, `node inspect 127.0.0.1:9229`, or
 `nvim-dap` with `js-debug-adapter`, `request = "attach"`, port 9229, `sourceMaps = true`). Don't
 exclude `node_modules` from source maps: `@djobi/shared` is reached through a workspace symlink.
 
-Usually faster: reproduce the bug as a route test with `app.request('/analyze', { method: 'POST',
+Usually faster: reproduce the bug as a route test with `app.request('/extract-job', { method: 'POST',
 headers: { 'content-type': 'application/json' }, body })`.
 
 ## `src/routes/`
@@ -242,7 +249,7 @@ Bodies are validated by `jsonBody`/`queryParams`/`pathParams` (`requestBody.ts`)
 `@djobi/shared` `wire.ts` schemas, so the backend and its clients use one contract. Route tests
 always send `content-type: application/json` (the CSRF guard answers anything else first).
 
-- **`llm.ts`** — `/extract-job`, `/analyze`, `/answer-chat`:
+- **`llm.ts`** — `/extract-job`, `/tailor-resume`, `/answer-questions`, `/answer-chat`:
   one-line registrations that pass the request's `AbortSignal` down, so a disconnected client stops
   billed generation.
 - **`profile.ts`** — `GET`/`POST /profile`, and `POST /profile/extract-resume` (multipart field
@@ -271,7 +278,7 @@ always send `content-type: application/json` (the CSRF guard answers anything el
   other.
 - **`bootstrapUser.ts`** — the user migration `0009` created; now only a seed id for tests.
 - **`migrate.ts`** — runtime migrator (production deps only) for Docker Compose's `migrate` service.
-- **`migrations/`** — `drizzle-kit` output, `0000`–`0012`. `pnpm db:generate` after changing
+- **`migrations/`** — `drizzle-kit` output, `0000`–`0013`. `pnpm db:generate` after changing
   `schema.ts`; `pnpm db:migrate` to apply. `drizzle.config.ts` configures the CLI.
 
 ## `src/llm/`
@@ -309,8 +316,6 @@ Changing a model is an edit to `ROUTES` only; slugs are checked at request time 
 - **`answerQuestions.ts`** — one call per question (≤8 concurrent), with the instructions and
   Profile as a cached prefix. Questions with `knownAnswer` are mapped locally, never sent. Choice
   answers without a unique safe option are omitted, so the result may be shorter than the input.
-- **`analyzeApplication.ts`** — `/analyze`: `extractJob`, then `tailorResume` and `answerQuestions`
-  in parallel. Field classification and question filtering stay in the extension.
 - **`answerChat.ts`** — one Ask-tab turn, grounded like `answerQuestions`. The Profile, job and
   question live in the scaffold turn, never in a candidate-editable message. A cold turn must return
   an answer (a `requires` check, retried once).

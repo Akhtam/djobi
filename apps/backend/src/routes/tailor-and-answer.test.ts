@@ -94,7 +94,3 @@ describe('POST /answer-questions', () => {
     expect(mockAnswerQuestions).not.toHaveBeenCalled();
   });
 });
-
-it('has no /analyze', async () => {
-  expect((await post('/analyze', {})).status).toBe(404);
-});

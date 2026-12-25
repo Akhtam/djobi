@@ -7,7 +7,7 @@
  *   answers are keyed by field id.
  * - **A choice group is one field**, with the choices as `options` ({@link FieldOptionSchema}).
  * - **An option's `selector` may be null**; then only label matching works ({@link optionFor}).
- * - **An ambiguous match is no match** ({@link matchAnswerToField}).
+ * - **An ambiguous match is no match** ({@link findAnswerForField}).
  */
 import { z } from 'zod';
 import { labelsMatch, uniqueMatch } from './labelMatching.js';

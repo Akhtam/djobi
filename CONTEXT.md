@@ -7,7 +7,7 @@ A Chrome extension that autofills job applications on ATS platforms with an AI-t
 ### Application pipeline
 
 **Application Pipeline**:
-The end-to-end flow that turns a candidate-reviewed Job Description plus a detected form into a filled, saved Application — the Analysis Step, Fill Step and explicit Save Step.
+The end-to-end flow that turns a candidate-reviewed Job Description plus a detected form into a filled, saved Application — the Analysis Step, Tailor Step, Fill Step and Save Step.
 _Avoid_: autofill process, flow
 
 **Job Description**:
@@ -15,24 +15,44 @@ The focused job posting text in Autofill's editable panel field. The candidate m
 _Avoid_: page text (the full page is never the Analysis Step input), raw scrape (the extractor fails closed instead of returning an unfiltered page)
 
 **Analysis Step**:
-Extracting structured Job Info from the reviewed Job Description, then tailoring a Resume and drafting Question Answers from it.
-_Avoid_: extraction (too narrow — covers only the first half)
+Extracting structured Job Info from the reviewed Job Description, so the candidate can see the Fit Report and decide whether to go on before anything is written for the job.
+_Avoid_: tailoring (a separate step the candidate starts)
+
+**Fit Report**:
+What the panel shows after the Analysis Step: which of the posting's requirements the Profile evidences and which it doesn't. Like Keyword Coverage, a list, never a score.
+_Avoid_: match score, fit score
+
+**Tailor Step**:
+Writing the Tailored Resume and drafting Question Answers for an analyzed job, on the candidate's explicit action.
+_Avoid_: analysis
 
 **Fill Step**:
-Turning Analysis Step results into a filled page: generating the Tailored Resume file, filling the page's form fields, and attaching the resume. When the content script responds, it reports what the page verifiably kept; when no frame responds, attempted counts remain available but the outcome is explicitly unverified.
+Turning Tailor Step results into a filled page: generating the Tailored Resume file, filling the page's form fields, and attaching the resume. When the content script responds, it reports what the page verifiably kept; when no frame responds, attempted counts remain available but the outcome is explicitly unverified.
 _Avoid_: submission (nothing is sent to the employer by this step), saving (a separate, explicit step — see Save Step)
 
 **Save Step**:
-Recording the current run snapshot as an Application, on an explicit action after the Fill Step. Creates the record the first time and updates that same record on every later save for the run, so re-filling or re-editing doesn't leave duplicates. It neither submits the employer's form nor proves that the candidate submitted it separately.
+Recording the current run snapshot as an Application after the Fill Step: on an explicit action, or when the candidate presses the site's own Submit (see Pending Submission). Creates the record the first time and updates that same record on every later save for the run, so re-filling or re-editing doesn't leave duplicates. It neither submits the employer's form nor proves that the candidate submitted it separately.
 _Avoid_: submission (nothing is sent to the employer or verified by this step)
 
+**Pending Submission**:
+The candidate pressed Submit on a form djobi filled, and nothing has shown yet that the site took it. The Application is in the `saved` Stage until the page confirms it or the candidate does, and then moves to `applied`.
+_Avoid_: submitted application (that is what isn't known yet)
+
+**Quick Fill**:
+Filling a form from the Profile alone — contact details and prepared answers — with no Job Description, model call, resume or Application. Not a step of the Application Pipeline.
+_Avoid_: Fill Step (which needs a tailored run)
+
+**Save for Later**:
+Recording a job in the `saved` Stage before applying to it, from an analyzed run, the Log Tab or New Application. Applying to it later continues on the same Application.
+_Avoid_: draft, bookmark
+
 **Duplicate Guard**:
-The check that runs before the Analysis Step: if an Application already exists for this job posting, the run stops at `duplicate` before any LLM call and the candidate is asked whether to proceed anyway. Matching is on the **Job Key** — the job's URL identity, not the raw URL — so a posting revisited through an ad link or from the `/apply` screen is still recognized. The notice reports the past application's Stage as well as its date, because a live process and a year-old rejection call for different decisions. Fails open — a lookup that errors is treated as "no duplicates", because it exists to save the candidate from re-applying, not to gate their work.
+The check that runs before the Analysis Step: if the candidate already applied to this job posting, the run stops at `duplicate` before any LLM call and the candidate is asked whether to proceed anyway. Matching is on the **Job Key** — the job's URL identity, not the raw URL — so a posting revisited through an ad link or from the `/apply` screen is still recognized. The notice reports the past application's Stage as well as its date, because a live process and a year-old rejection call for different decisions. An Application still in `saved` is not a duplicate; the run continues on it. Fails open — a lookup that errors is treated as "no duplicates", because it exists to save the candidate from re-applying, not to gate their work.
 _Avoid_: deduplication (nothing is merged or removed)
 
 **Autofill Tab**:
 The panel's first flow: the Application Pipeline as the candidate drives it — paste or scrape a Job
-Description, Analyze, review, Fill, Save. A module beside the Log Tab and Ask Tab rather than the
+Description, Analyze, Tailor, review, Fill, Save. A module beside the Log Tab and Ask Tab rather than the
 body of the panel shell, which owns only the Profile bootstrap, the tab switch and the hand-off to
 the Ask Tab. It is the one tab that renders a run; the shell's single use of that run is the header
 pill.
@@ -54,7 +74,7 @@ _Avoid_: manual mode, log mode (it is a tab; a mode would imply the pipeline has
 
 **Run Notice**:
 One thing a pipeline run has to tell the candidate — that this posting is already applied to, that
-the Analysis Step failed, how the Fill Step went, that the page kept nothing it was given. Derived
+the Tailor Step failed, how the Fill Step went, that the page kept nothing it was given. Derived
 from the run rather than stored on it, and it lives only as long as the run does. A Run Notice names
 the _situation_ and carries what its wording has to interpolate; the wording itself belongs beside
 the surface that renders it, because the difference between "reload the page" and "fill it in by
@@ -135,7 +155,7 @@ _Avoid_: job id (ambiguous with the Application's own id), requisition id (the e
 internal reference, e.g. `JR101359`)
 
 **Application**:
-One persisted record of an attempt to apply to a job — the saved Job Info, Tailored Resume, and Question Answers, plus a Stage and a Notes log. There is no draft/submitted status or separate "was this sent" flag, and the act of saving does not prove employer submission.
+One persisted record of an attempt to apply to a job — the saved Job Info, Tailored Resume, and Question Answers, plus a Stage with its Stage History and a Notes log. The Stage says whether it was sent (`saved` or not); there is no separate flag.
 _Avoid_: job application (ambiguous with the act of applying itself)
 
 **Application Source**:
@@ -143,8 +163,12 @@ How an Application came to exist: `autofill` (the Application Pipeline produced 
 _Avoid_: type, kind, origin
 
 **Stage**:
-Where an Application has got to in the employer's interview pipeline: `applied` → `rejected_ats` → `phone_screen` → `onsite` → `offer` → `rejected`. Defaults to `applied`, and is never null, so nothing downstream has to null-check it. The two rejection values are deliberately distinct rather than one `rejected` plus a flag: `rejected_ats` means the application was screened out before ever reaching a human, while `rejected` is a rejection after contact was made — they share one "Rejected" filter pill in the Dashboard's list since both are terminal outcomes a candidate searches for the same way.
+Where an Application has got to in the employer's interview pipeline: `saved`, `applied`, `no_reply`, `rejected_ats`, `phone_screen`, `onsite`, `offer` or `rejected`. `saved` means not known to be sent; `no_reply` means the candidate stopped waiting, which the Dashboard suggests after 30 days and never sets itself. Defaults to `applied`, and is never null, so nothing downstream has to null-check it. The two rejection values are deliberately distinct rather than one `rejected` plus a flag: `rejected_ats` means the application was screened out before ever reaching a human, while `rejected` is a rejection after contact was made — they share one "Rejected" filter pill in the Dashboard's list since both are terminal outcomes a candidate searches for the same way.
 _Avoid_: status, step
+
+**Stage History**:
+Every Stage an Application has been in and when it got there, oldest first. The server adds the entry when the Stage changes. Empty on rows older than the history.
+_Avoid_: timeline, activity log
 
 **Note**:
 One timestamped, categorized entry (`technical` / `behavioral` / `general`) in an Application's notes log. Appended, never overwritten, so interview questions recorded against one Application stay usable as preparation for the next. A candidate may **delete** one — behind a confirmation, and never in bulk — but may not edit it: a note rewritten in place is history that can no longer be trusted, while a note removed is one the candidate has said never belonged in the log. "Never overwritten" is a rule about concurrent writes not losing each other, not a claim that entries are permanent.
@@ -153,9 +177,9 @@ _Avoid_: comment, note field (there is no single overwritable text field), immut
 ### Tracking
 
 **Dashboard**:
-The public web app where the candidate signs up, edits their Profile, reviews saved Applications and tracks each one's Stage and Notes, and reviews Analytics: how much of a Keyword Coverage gap their saved postings show against the Profile. A separate origin talking to the same backend, not an extension page — it needs no `chrome.*` API and no open ATS tab. It also has its own Log Tab counterpart (New Application) for recording an application made without the extension. It reads and edits what the Application Pipeline or Log Tab already saved, and edits the Profile directly (through the same `@djobi/profile-editor` the extension's options page uses); it never runs a step of the Application Pipeline itself.
+The public web app where the candidate signs up, edits their Profile, reviews saved Applications and tracks each one's Stage and Notes, views the PDF that was sent, and reviews Analytics: how much of a Keyword Coverage gap their saved postings show against the Profile. A separate origin talking to the same backend, not an extension page — it needs no `chrome.*` API and no open ATS tab. It also has its own Log Tab counterpart (New Application) for recording an application made without the extension. It reads and edits what the Application Pipeline or Log Tab already saved, and edits the Profile directly (through the same `@djobi/profile-editor` the extension's options page uses); it never runs a step of the Application Pipeline itself.
 _Avoid_: admin, tracker page, extension dashboard (it is neither an extension surface nor an administrative one)
 
 **In Progress**:
-The Stages that mean an Application is still live — `phone_screen`, `onsite`, and `offer`. A judgement about which Stages count, not something the Stage order can answer: `applied` is not in progress because nothing has come back yet, and `rejected` is over.
+The Stages that mean an Application is still live — `phone_screen`, `onsite`, and `offer`. A judgement about which Stages count, not something the Stage order can answer: `saved`, `applied` and `no_reply` are not in progress because nothing has come back, and `rejected` is over.
 _Avoid_: active, open (both read as "not deleted")

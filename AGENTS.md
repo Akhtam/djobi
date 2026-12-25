@@ -17,7 +17,8 @@ If a document and the code disagree, the code is right: fix the document in the 
 
 ## Commands
 
-CI runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check` and `pnpm build`. One package:
+CI runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check` and `pnpm build`, checks that
+`schema.ts` matches the migrations, and starts the Docker Compose stack. One package:
 `pnpm --filter backend test`. Run Prettier from the repo root; from inside a package it misses
 `.prettierignore` and rewrites captured fixtures.
 
@@ -42,6 +43,10 @@ them, so a running backend keeps serving the old schema.
 - **Notes are appended and deleted in one SQL statement.** Read-modify-write loses concurrent notes.
 - **Stage and Notes have their own routes, and a re-save can't change them or the source.** Otherwise
   re-saving a run would overwrite tracking history.
+- **Pressing the site's Submit saves an Application as `saved`, not `applied`** (ADR-0004). The site may
+  have rejected the form.
+- **The dashboard's routes are listed twice**, in `apps/dashboard/vite.config.ts` and
+  `docker/dashboard.nginx.conf`. A new one goes in both.
 - **Another user's row is a 404, never a 403**, which would confirm that the id exists.
 - **Every write needs `application/json`, or the `x-djobi-upload` header for uploads.** That is the CSRF
   guard for the dashboard's session cookie; don't relax it.
