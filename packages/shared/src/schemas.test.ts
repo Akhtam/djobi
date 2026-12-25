@@ -114,7 +114,9 @@ const validApplication = {
   answers: [validQuestionAnswer],
   source: 'autofill' as const,
   stage: 'applied' as const,
+  stageHistory: [{ stage: 'applied' as const, at: '2026-08-07T00:00:00.000Z' }],
   notes: [],
+  resumeProfile: null,
   rawDescription: null,
   extractionVersion: null,
   requirementEvidence: null,
@@ -726,6 +728,7 @@ describe('ApplicationSnapshotSchema', () => {
     createdAt: _createdAt,
     source: _source,
     stage: _stage,
+    stageHistory: _stageHistory,
     notes: _notes,
     ...snapshot
   } = validApplication;
@@ -893,11 +896,16 @@ describe('NewApplicationSchema', () => {
 });
 
 describe('ApplicationListItemSchema', () => {
-  it('is an Application minus the three fields no list shows', () => {
+  it('is an Application minus the fields no list shows', () => {
     const dropped = Object.keys(ApplicationSchema.shape).filter(
       (key) => !(key in ApplicationListItemSchema.shape),
     );
 
-    expect(dropped.sort()).toEqual(['bulletProvenance', 'extractionVersion', 'rawDescription']);
+    expect(dropped.sort()).toEqual([
+      'bulletProvenance',
+      'extractionVersion',
+      'rawDescription',
+      'resumeProfile',
+    ]);
   });
 });

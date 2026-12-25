@@ -99,16 +99,16 @@ export function applicationsRoute(store: ApplicationStore): Hono<AuthEnv> {
       ),
   );
 
-  /** Stage changes (dashboard). */
+  /** Stage changes. */
   route.patch(
     '/applications/:id/stage',
     pathParams(ApplicationIdParamSchema),
     jsonBody(UpdateApplicationStageRequestSchema),
     async (c) => {
-      const { stage } = c.req.valid('json');
+      const { stage, from } = c.req.valid('json');
       return writeResponse(
         c,
-        await store.setStage(c.get('userId'), c.req.valid('param').id, stage),
+        await store.setStage(c.get('userId'), c.req.valid('param').id, stage, from),
       );
     },
   );

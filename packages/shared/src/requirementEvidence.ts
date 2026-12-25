@@ -3,12 +3,13 @@
  * Resume, only by a bare skill, only by a Profile bullet this resume dropped, uncertainly, or not
  * at all. Like `keywordCoverage.ts`: deterministic, no model call, a report and never a correction.
  *
- * - Reads only `workExperience` and `skills` (all a {@link TailoredResume} carries), so an
- *   education-only requirement reads `unsupported` — a false negative, never a false claim.
+ * - A line from a section the resume prints as written (projects, certifications, education, …)
+ *   counts like a bullet; see `resumeSections.ts`.
  * - Years are summed over the Profile's dated roles without deduping overlaps. An unparsable date
  *   yields `needs-confirmation`, never "not enough years".
  */
 import { isShortSkill, mentionsSkill } from './labelMatching.js';
+import { untailoredLines, type UntailoredSections } from './resumeSections.js';
 import { IMPORTANCE_BANDS } from './schemas.js';
 import type {
   JobInfo,
@@ -21,7 +22,7 @@ import type {
 /**
  * What the Profile and this resume show for one requirement.
  *
- * - `direct-evidence` — a resume bullet supports it (or, for a years-only requirement, the years).
+ * - `direct-evidence` — a line of the resume supports it (or, for a years-only requirement, the years).
  * - `skill-only` — only the skills list names it.
  * - `omitted-profile-evidence` — a Profile bullet supports it, but this resume dropped that bullet.
  * - `needs-confirmation` — some signal, not enough to call it either way.
@@ -254,9 +255,12 @@ function bandRank(requirement: JobRequirement): number {
 export function requirementEvidence(
   resume: TailoredResume,
   jobInfo: Pick<JobInfo, 'requirements'>,
-  profile: Pick<Profile, 'workExperience'>,
+  profile: Pick<Profile, 'workExperience'> & UntailoredSections,
 ): RequirementEvidence[] {
-  const resumeBullets = resume.workExperience.flatMap((role) => role.bullets);
+  const resumeBullets = [
+    ...resume.workExperience.flatMap((role) => role.bullets),
+    ...untailoredLines(profile),
+  ];
   const profileBullets = profile.workExperience.flatMap((role) => role.bullets);
 
   return jobInfo.requirements

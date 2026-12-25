@@ -154,6 +154,75 @@ describe('requirementEvidence', () => {
     expect(entry.verdict).toBe('direct-evidence');
   });
 
+  it.each([
+    [
+      'a project bullet',
+      {
+        projects: [
+          {
+            name: 'Tidepool',
+            description: 'A queue',
+            bullets: ['Written in Rust'],
+            link: null,
+            technologies: null,
+          },
+        ],
+      },
+      'Experience with Rust',
+    ],
+    [
+      'a project technology',
+      {
+        projects: [
+          {
+            name: 'Tidepool',
+            description: 'A queue',
+            bullets: [],
+            link: null,
+            technologies: ['Rust'],
+          },
+        ],
+      },
+      'Experience with Rust',
+    ],
+    [
+      'a certification',
+      {
+        certifications: [
+          { name: 'Certified Kubernetes Administrator', issuer: 'CNCF', date: '2024' },
+        ],
+      },
+      'Kubernetes administrator certified',
+    ],
+    [
+      'an award',
+      { awards: [{ name: 'Accessibility prize', issuer: 'Acme', date: '2023' }] },
+      'Accessibility',
+    ],
+    ['the summary', { summary: 'Rust engineer.' }, 'Experience with Rust'],
+    [
+      'a degree',
+      {
+        education: [
+          {
+            school: 'MIT',
+            degree: 'Bachelor of Science',
+            field: 'Computer Science',
+            graduationYear: null,
+          },
+        ],
+      },
+      'Bachelor degree in Computer Science',
+    ],
+  ])('counts %s, which the resume prints as written', (_label, sections, text) => {
+    const [entry] = requirementEvidence(resume(), jobInfo([requirement({ text })]), {
+      workExperience: [],
+      ...sections,
+    });
+    expect(entry.verdict).toBe('direct-evidence');
+    expect(entry.evidence).not.toBeNull();
+  });
+
   it('orders by importance band, most decisive first', () => {
     const requirements = [
       requirement({ text: 'low-signal one', importance: 'low-signal' }),

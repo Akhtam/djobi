@@ -6,6 +6,7 @@
  * - `wire.ts` — per-route request/response schemas.
  * - `labelMatching.ts` — when two labels count as the same.
  * - `keywordCoverage.ts` / `requirementEvidence.ts` — what a resume evidences of a posting.
+ * - `resumeSections.ts` — the resume sections printed as the Profile has them.
  * - `requirementImportance.ts` — caps an importance band the posting cannot back.
  * - `bulletProvenance.ts` — which Profile bullet each Tailored Resume bullet likely came from.
  * - `httpUrl.ts` / `jobKey.ts` — posting URL validity and identity.
@@ -28,6 +29,7 @@ export * from './resumeFileName.js';
 export * from './labelMatching.js';
 export * from './keywordCoverage.js';
 export * from './requirementEvidence.js';
+export * from './resumeSections.js';
 export * from './requirementImportance.js';
 export * from './bulletProvenance.js';
 export * from './httpUrl.js';

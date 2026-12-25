@@ -7,6 +7,7 @@ import {
   type NewApplicationRequest,
   type Profile,
   type QuestionAnswer,
+  type ResumeProfile,
   type TailoredResume,
 } from './schemas.js';
 
@@ -63,6 +64,8 @@ export interface AutofillApplicationSource {
   analyzedJobDescription: string;
   /** The tab's URL at analysis time — `''` when Chrome never exposed one. */
   tabUrl: string | null;
+  /** The resume attached to the form. It wins over `tailoredResume`, which may be edited later. */
+  sentResume: { profile: ResumeProfile; tailoredResume: TailoredResume } | null;
 }
 
 /**
@@ -109,6 +112,7 @@ export function autofillApplicationPayload(
     }[];
   };
   answers: { fieldId: string; question: string; answer: string; sourceStoryIds: string[] }[];
+  resumeProfile: ResumeProfile | null;
   rawDescription: string;
   extractionVersion: string;
   requirementEvidence: import('./requirementEvidence.js').RequirementEvidence[] | null;
@@ -116,18 +120,18 @@ export function autofillApplicationPayload(
 } {
   // Typed structurally, not as `NewApplicationRequest`: that wire-input shape also allows a bare
   // string requirement, which `updateApplication`'s `ApplicationSnapshot` would reject.
+  const tailoredResume = run.sentResume?.tailoredResume ?? run.tailoredResume;
   return {
     company: run.jobInfo.company,
     roleTitle: run.jobInfo.roleTitle,
     jobUrl: run.tabUrl ?? '',
     jobInfo: run.jobInfo,
-    tailoredResume: run.tailoredResume,
+    tailoredResume,
     answers: run.answers,
+    resumeProfile: run.sentResume?.profile ?? null,
     rawDescription: run.analyzedJobDescription,
     extractionVersion: EXTRACTION_VERSION,
-    requirementEvidence: profile
-      ? requirementEvidence(run.tailoredResume, run.jobInfo, profile)
-      : null,
-    bulletProvenance: profile ? bulletProvenance(run.tailoredResume, profile) : null,
+    requirementEvidence: profile ? requirementEvidence(tailoredResume, run.jobInfo, profile) : null,
+    bulletProvenance: profile ? bulletProvenance(tailoredResume, profile) : null,
   };
 }

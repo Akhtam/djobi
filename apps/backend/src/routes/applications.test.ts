@@ -47,6 +47,8 @@ const sampleApplication: Application = {
   source: 'autofill',
   stage: 'applied',
   notes: [],
+  stageHistory: [],
+  resumeProfile: null,
   rawDescription: null,
   extractionVersion: EXTRACTION_VERSION,
   requirementEvidence: null,
@@ -55,7 +57,12 @@ const sampleApplication: Application = {
 };
 
 /** The create body: a stored Application minus the two fields the store assigns. */
-const { id: _id, createdAt: _createdAt, ...newApplication } = sampleApplication;
+const {
+  id: _id,
+  createdAt: _createdAt,
+  stageHistory: _stageHistory,
+  ...newApplication
+} = sampleApplication;
 
 /** The re-save body: the create body minus the three fields a snapshot may not write. */
 const {
@@ -76,6 +83,7 @@ describe('GET /applications', () => {
       rawDescription: _r,
       extractionVersion: _e,
       bulletProvenance: _b,
+      resumeProfile: _p,
       ...listItem
     } = sampleApplication;
     expect(await res.json()).toEqual([listItem]);
@@ -500,7 +508,23 @@ describe('PATCH /applications/:id/stage', () => {
       body: JSON.stringify({ stage: 'onsite' }),
     });
 
-    await expect(res.json()).resolves.toEqual({ ...sampleApplication, stage: 'onsite' });
+    await expect(res.json()).resolves.toEqual({
+      ...sampleApplication,
+      stage: 'onsite',
+      stageHistory: [{ stage: 'onsite', at: expect.any(String) }],
+    });
+  });
+
+  it('leaves an application that has moved on from the expected stage where it is', async () => {
+    const { app } = createTestApp({ applications: [{ ...sampleApplication, stage: 'onsite' }] });
+
+    const res = await app.request('/applications/application-1/stage?response=compact', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ stage: 'applied', from: 'saved' }),
+    });
+
+    await expect(res.json()).resolves.toEqual({ id: 'application-1', stage: 'onsite' });
   });
 
   it('rejects a stage outside the enum rather than writing it', async () => {

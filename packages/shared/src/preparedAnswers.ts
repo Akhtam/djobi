@@ -68,6 +68,31 @@ export function preparedAnswerFor(
 }
 
 /**
+ * `profile` with `answer` stored as what it says to `question` from now on — where
+ * {@link preparedAnswerFor} will find it: a screening topic, or the custom answer to the same
+ * question, or a new one.
+ */
+export function withRememberedAnswer<Source extends PreparedAnswerSource>(
+  profile: Source,
+  question: string,
+  answer: string,
+): Source {
+  const topic = matchScreeningTopic(question);
+  if (topic) {
+    return { ...profile, screeningAnswers: { ...profile.screeningAnswers, [topic]: answer } };
+  }
+
+  const stored = profile.customAnswers ?? [];
+  const existing = uniqueMatch(stored, (candidate) => questionsMatch(candidate.question, question));
+  return {
+    ...profile,
+    customAnswers: existing
+      ? stored.map((entry) => (entry === existing ? { ...entry, answer } : entry))
+      : [...stored, { question, answer }],
+  };
+}
+
+/**
  * Splits questions by who may answer them. A question with options is resolved
  * only if the stored answer names exactly one option.
  */

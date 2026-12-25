@@ -156,10 +156,10 @@ function reconcileResume(profile: TailorResumeProfile, modelResume: ModelResume)
 /**
  * What the Profile's full, uncapped bullet bank evidences for each requirement, most decisive
  * first, so the model spends its selection budget where the Profile can support it. Computed
- * before the model call against `baseResumeOf(grounding)`. `''` when there are no requirements.
+ * before the model call against `baseResumeOf(profile)`. `''` when there are no requirements.
  */
-function requirementEvidenceContext(grounding: TailorResumeProfile, jobInfo: JobInfo): string {
-  const evidence = requirementEvidence(baseResumeOf(grounding), jobInfo, grounding);
+function requirementEvidenceContext(profile: TailorResumeProfile, jobInfo: JobInfo): string {
+  const evidence = requirementEvidence(baseResumeOf(profile), jobInfo, profile);
   if (evidence.length === 0) return '';
 
   const summary = evidence.map(({ requirement, verdict, evidence: match }) => ({
@@ -185,25 +185,35 @@ export async function tailorResume(
 
   // Enforce the projection here: a direct caller passing a full `Profile` would otherwise leak
   // phone, location and screening answers into the prompt.
-  const grounding = TailorResumeProfileSchema.parse(profile);
+  const projection = TailorResumeProfileSchema.parse(profile);
+  // Printed as written, so they are evidence for a requirement but nothing the model may rework: in
+  // `base_profile` they would invite moving a project's facts into a job's bullets.
+  const {
+    summary: _summary,
+    projects: _projects,
+    certifications: _certifications,
+    awards: _awards,
+    education: _education,
+    ...grounding
+  } = projection;
   const instructions = `Tailor the candidate's resume to this job. Reorder and concisely reword existing non-starred bullets to emphasize job_info requirements and keywords, using natural language that does not sound robotic. Never invent experience, skills, or achievements. A role's maxBullets overrides maxBulletsPerRole; both are maximums, never targets, so do not pad a role with weak or fabricated content.
 
 The arrays in base_profile are authoritative and zero-indexed. Skills are copied unchanged by the server and must not appear in the output. Return every work-experience role exactly once as {"sourceIndex":N,"bullets":[...]}; sourceIndex selects which role's bullets you are reporting, not where that role appears — role order always follows base_profile's own reverse-chronological order and cannot be changed. Bullets may be reordered or omitted up to the role's cap. Every index in starredIndices is already selected: return each exactly once as {"sourceIndex":M} with no text, and exclude it from the bullets you select. For each selected non-starred bullet return {"sourceIndex":M,"text":"..."}, where sourceIndex points into that role's original bullets and text is its truth-preserving rewrite. Do not copy company, title, dates, or skill text into the output.
 
-A requirement_evidence block, when present, is a deterministic pre-check of what base_profile's bullets already evidence per requirement. It is ordered by how much each requirement decides this application — most decisive first, and within one importance the unmet before the met — so earlier entries matter more than later ones. Prioritize keeping or selecting the bullets it names as evidencedBy for direct-evidence/skill-only/omitted-profile-evidence entries near the top of that list over bullets that only serve entries near the bottom. It also names unsupported/needs-confirmation entries so you can leave them alone rather than spend a rewrite pretending to address them — never invent a bullet or a detail to cover one.
+A requirement_evidence block, when present, is a deterministic pre-check of what base_profile's bullets already evidence per requirement. It is ordered by how much each requirement decides this application — most decisive first, and within one importance the unmet before the met — so earlier entries matter more than later ones. Prioritize keeping or selecting the bullets it names as evidencedBy for direct-evidence/skill-only/omitted-profile-evidence entries near the top of that list over bullets that only serve entries near the bottom. An evidencedBy that is not one of base_profile's bullets comes from a section printed unchanged (a project, certification, award, degree or the summary); that requirement is already covered, so do not copy the line into a role. It also names unsupported/needs-confirmation entries so you can leave them alone rather than spend a rewrite pretending to address them — never invent a bullet or a detail to cover one.
 
 ${groundingContext(grounding)}`;
 
   const modelResume = await callStructured({
     signal,
     operation: 'tailorResume',
-    maxTokens: outputTokenLimit(grounding),
+    maxTokens: outputTokenLimit(projection),
     toolName: 'report_tailored_resume',
     toolDescription: 'Report the resume content tailored to this specific job.',
     schema: TailoredResumeOutputSchema,
     cachedPrefix: instructions,
-    userContent: jobContext(jobInfo) + requirementEvidenceContext(grounding, jobInfo),
+    userContent: jobContext(jobInfo) + requirementEvidenceContext(projection, jobInfo),
   });
 
-  return reconcileResume(grounding, modelResume);
+  return reconcileResume(projection, modelResume);
 }

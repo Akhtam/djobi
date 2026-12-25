@@ -43,6 +43,7 @@ const {
   rawDescription: _rawDescription,
   extractionVersion: _extractionVersion,
   bulletProvenance: _bulletProvenance,
+  resumeProfile: _resumeProfile,
   ...listColumns
 } = getTableColumns(applications);
 
@@ -137,7 +138,7 @@ async function listApplicationsByJobUrl(userId: string, jobUrl: string): Promise
 /**
  * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` puts this snapshot
  * on the row a previous attempt already wrote — the candidate may have edited it since — without
- * touching what the record owns (`stage`, `notes`, `source`, `createdAt`). Keyless inserts never
+ * touching what the record owns (`stage` and its history, `notes`, `source`, `createdAt`). Keyless inserts never
  * conflict: unique indexes treat `NULL`s as distinct.
  */
 async function saveApplication(
@@ -147,6 +148,7 @@ async function saveApplication(
 ): Promise<Written<ApplicationWriteResult>> {
   const { source: _source, stage: _stage, notes: _notes, ...snapshot } = newApplication;
   const jobKey = jobKeyForUrl(newApplication.jobUrl);
+  const createdAt = new Date();
   // Every column, not just `id`: `RETURNING *` costs the same round trip as `RETURNING id`, and it
   // is what spares the route a second query when the caller wants the row back. Same below.
   const [row] = await db
@@ -155,6 +157,8 @@ async function saveApplication(
       ...newApplication,
       userId,
       jobKey,
+      createdAt,
+      stageHistory: [{ stage: newApplication.stage, at: createdAt.toISOString() }],
       idempotencyKey: idempotencyKey || null,
     })
     .onConflictDoUpdate({
@@ -194,12 +198,16 @@ async function updateApplication(
  * Matches `job_key` (so ad-link params and `/apply` routes don't read as new), or exact `job_url`
  * for rows with `job_key IS NULL` (legacy rows, unparseable URLs). The `userId` filter wraps the
  * whole `or` — getting that wrong would leak one user's history to another.
+ *
+ * Applications only `saved` for later answer only when none has been sent, and are counted apart:
+ * "you already applied" and "you saved this" are different things to tell a candidate.
  */
 async function getApplicationDuplicateSummary(
   userId: string,
   jobUrl: string,
 ): Promise<DuplicateApplicationSummary> {
   const jobKey = jobKeyForUrl(jobUrl);
+  const onlySaved = sql`(${applications.stage} = 'saved')`;
 
   const [row] = await db
     .select({
@@ -208,7 +216,7 @@ async function getApplicationDuplicateSummary(
       roleTitle: applications.roleTitle,
       stage: applications.stage,
       createdAt: applications.createdAt,
-      count: sql<number>`count(*) over ()`.mapWith(Number),
+      count: sql<number>`count(*) over (partition by ${onlySaved})`.mapWith(Number),
     })
     .from(applications)
     .where(
@@ -222,7 +230,7 @@ async function getApplicationDuplicateSummary(
             ),
       ),
     )
-    .orderBy(desc(applications.createdAt))
+    .orderBy(onlySaved, desc(applications.createdAt))
     .limit(1);
 
   if (!row) return { count: 0, latest: null };
@@ -238,16 +246,28 @@ async function getApplicationDuplicateSummary(
   };
 }
 
-/** Moves an Application to a new stage, or `null` if `userId` has no such row. */
+/**
+ * Moves an Application to a new stage, or `null` if `userId` has no such row. The guard on `from` and
+ * the history entry are part of the one statement, so simultaneous moves are each recorded.
+ */
 async function updateApplicationStage(
   userId: string,
   id: string,
   stage: ApplicationStage,
+  from?: ApplicationStage,
 ): Promise<Written<UpdateApplicationStageResult> | null> {
   if (!isApplicationId(id)) return null;
+  const moves = from
+    ? sql`(${applications.stage} = ${from} and ${applications.stage} <> ${stage})`
+    : sql`(${applications.stage} <> ${stage})`;
+  const entry = JSON.stringify([{ stage, at: new Date().toISOString() }]);
   const [row] = await db
     .update(applications)
-    .set({ stage })
+    .set({
+      stage: sql`case when ${moves} then ${stage} else ${applications.stage} end`,
+      stageHistory: sql`case when ${moves} then ${applications.stageHistory} || ${entry}::jsonb
+        else ${applications.stageHistory} end`,
+    })
     .where(and(eq(applications.id, id), eq(applications.userId, userId)))
     .returning();
 

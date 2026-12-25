@@ -92,6 +92,13 @@
       "when": 1789076801995,
       "tag": "0012_fixed_arclight",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798160614300,
+      "tag": "0013_stage_history_and_resume_profile",
+      "breakpoints": true
     }
   ]
 }

@@ -134,24 +134,24 @@ export function optionFor(field: DetectedField, answer: string): FieldOption | u
 }
 
 /**
- * The answer drafted for `field`: by field id first, then by question text for a field the ATS
- * re-mounted (and so re-tagged) between Analysis and Fill.
+ * The entry among `answers` that answers `field`'s question. The wording decides: an ATS re-mounts fields under new
+ * ids, and the next page of a form starts numbering again. The id only tells apart answers to the
+ * same wording.
  *
- * The label fallback requires a unique match — labels can repeat (Ashby puts "Start typing…" on
- * every combobox), and an ambiguous field is better left unresolved than filled wrongly.
+ * Without the id a match must be unique — labels can repeat (Ashby puts "Start typing…" on every
+ * combobox), and an ambiguous field is better left unresolved than filled wrongly.
  */
-export function matchAnswerToField<TAnswer extends { fieldId: string; answer: string }>(
+export function findAnswerForField<Answer extends { fieldId: string; question: string }>(
   field: DetectedField,
-  answers: readonly TAnswer[],
-  labelByAnalyzedId: ReadonlyMap<string, string>,
-): string | undefined {
-  const byId = answers.find((answer) => answer.fieldId === field.id);
-  if (byId) return byId.answer;
+  answers: readonly Answer[],
+): Answer | undefined {
+  const sameId = answers.find(
+    (answer) =>
+      answer.fieldId === field.id &&
+      (answer.question === field.label || labelsMatch(answer.question, field.label)),
+  );
+  if (sameId) return sameId;
 
   if (!field.label) return undefined;
-
-  return uniqueMatch(answers, (answer) => {
-    const label = labelByAnalyzedId.get(answer.fieldId);
-    return label ? labelsMatch(label, field.label) : false;
-  })?.answer;
+  return uniqueMatch(answers, (answer) => labelsMatch(answer.question, field.label));
 }

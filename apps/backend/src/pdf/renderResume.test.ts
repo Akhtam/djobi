@@ -10,6 +10,10 @@ const sampleProfile: Profile = {
   phone: '555-0100',
   location: 'Remote',
   links: { linkedin: 'linkedin.com/in/janedoe', portfolio: null, github: null },
+  summary: null,
+  projects: [],
+  certifications: [],
+  awards: [],
   workExperience: [],
   maxBulletsPerRole: 6,
   resumePageSize: 'A4',
@@ -61,6 +65,74 @@ describe('renderResumePdf', () => {
     expect(text).toContain('Role: Senior Software Engineer');
     // The company leads the line — the old "Senior Software Engineer, Acme" header buried it.
     expect(text).not.toContain('Senior Software Engineer, Acme');
+  });
+
+  it('prints the summary, projects, certifications and awards, each in its place', async () => {
+    const buffer = await renderResumePdf(
+      {
+        ...sampleProfile,
+        summary: 'Backend engineer who likes boring systems.',
+        projects: [
+          {
+            name: 'Tidepool',
+            description: 'A queue written in Rust.',
+            bullets: ['Handles 40k messages a second.'],
+            link: 'github.com/jane/tidepool',
+            technologies: ['Rust', 'Tokio'],
+          },
+        ],
+        certifications: [{ name: 'CKA', issuer: 'CNCF', date: '2024' }],
+        awards: [
+          { name: 'Hack Week winner', issuer: 'Acme', date: '2023', description: 'First of 40.' },
+        ],
+      },
+      sampleTailoredResume,
+    );
+    const { text } = await extractText(await getDocumentProxy(new Uint8Array(buffer)), {
+      mergePages: true,
+    });
+
+    const inOrder = [
+      'Backend engineer who likes boring systems.',
+      'SKILLS',
+      'EXPERIENCE',
+      'PROJECTS',
+      'Tidepool',
+      'github.com/jane/tidepool',
+      'A queue written in Rust.',
+      'Handles 40k messages a second.',
+      'Rust, Tokio',
+      'EDUCATION',
+      'CERTIFICATIONS',
+      'CKA',
+      'AWARDS',
+      'Hack Week winner',
+      'First of 40.',
+    ].map((fragment) => text.indexOf(fragment));
+    expect(inOrder).not.toContain(-1);
+    expect(inOrder).toEqual(inOrder.toSorted((a, b) => a - b));
+  });
+
+  it('prints no heading for a section the profile leaves empty', async () => {
+    const buffer = await renderResumePdf(sampleProfile, sampleTailoredResume);
+    const { text } = await extractText(await getDocumentProxy(new Uint8Array(buffer)), {
+      mergePages: true,
+    });
+    expect(text).not.toMatch(/PROJECTS|CERTIFICATIONS|AWARDS|SUMMARY/);
+  });
+
+  it('preflight notices a project that never reached the page', async () => {
+    const bytes = await renderResumePdf(sampleProfile, sampleTailoredResume);
+    const project = {
+      name: 'Tidepool',
+      description: '',
+      bullets: [],
+      link: null,
+      technologies: null,
+    };
+    await expect(
+      preflightResumePdf(bytes, { ...sampleProfile, projects: [project] }, sampleTailoredResume),
+    ).rejects.toThrow('Projects');
   });
 
   it('can remove the Role prefix without dropping the title', async () => {

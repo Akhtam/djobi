@@ -35,13 +35,36 @@ function expectedReadingOrder(
     entry.graduationYear,
   ]);
 
+  const projects = profile.projects.flatMap((project) => [
+    project.name,
+    project.link,
+    project.description,
+    ...project.bullets,
+    ...(project.technologies ?? []),
+  ]);
+  const certifications = profile.certifications.flatMap(({ name, issuer, date }) => [
+    name,
+    issuer,
+    date,
+  ]);
+  const awards = profile.awards.flatMap(({ name, issuer, date, description }) => [
+    name,
+    issuer,
+    date,
+    description,
+  ]);
+
   return [
     ...contact,
+    profile.summary?.trim(),
     'Skills',
     ...tailoredResume.skills,
     'Experience',
     ...experience,
-    ...(profile.education.length > 0 ? ['Education', ...education] : []),
+    ...(projects.length > 0 ? ['Projects', ...projects] : []),
+    ...(education.length > 0 ? ['Education', ...education] : []),
+    ...(certifications.length > 0 ? ['Certifications', ...certifications] : []),
+    ...(awards.length > 0 ? ['Awards', ...awards] : []),
   ].filter((value): value is string => Boolean(value));
 }
 

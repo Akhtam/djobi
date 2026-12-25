@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { matchScreeningTopic } from './screeningAnswers.js';
 import { matchPreparedAnswerToOption } from './labelMatching.js';
-import { preparedAnswerFor, splitPreparedQuestions } from './preparedAnswers.js';
+import {
+  preparedAnswerFor,
+  splitPreparedQuestions,
+  withRememberedAnswer,
+} from './preparedAnswers.js';
 
 const profile = {
   screeningAnswers: {
@@ -234,5 +238,33 @@ describe('splitPreparedQuestions', () => {
 
     expect(resolved).toEqual([]);
     expect(forModel[0].knownAnswer).toBeUndefined();
+  });
+});
+
+describe('withRememberedAnswer', () => {
+  const none = { screeningAnswers: {}, customAnswers: [] };
+
+  it('keeps a screening answer under its topic, so every wording of it is answered', () => {
+    const profile = withRememberedAnswer(none, 'Will you require visa sponsorship?', 'No');
+    expect(profile).toEqual({
+      screeningAnswers: { sponsorship_required: 'No' },
+      customAnswers: [],
+    });
+  });
+
+  it('keeps any other answer under the question, replacing the one it had', () => {
+    const once = withRememberedAnswer(none, 'What are you proudest of?', 'A launch.');
+    const twice = withRememberedAnswer(once, 'what are you proudest of', 'A rescue.');
+    expect(twice.customAnswers).toEqual([
+      { question: 'What are you proudest of?', answer: 'A rescue.' },
+    ]);
+  });
+
+  it('leaves the rest of the profile, and the profile it was given, alone', () => {
+    const profile = { fullName: 'Jane', ...none, customAnswers: [{ question: 'A?', answer: 'a' }] };
+    const next = withRememberedAnswer(profile, 'What are you proudest of?', 'A launch.');
+    expect(next.fullName).toBe('Jane');
+    expect(next.customAnswers).toHaveLength(2);
+    expect(profile.customAnswers).toHaveLength(1);
   });
 });

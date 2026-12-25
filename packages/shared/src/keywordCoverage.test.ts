@@ -206,4 +206,19 @@ describe('keywordCoverage', () => {
     );
     expect(entry.verdict).toBe('experience');
   });
+
+  it('finds a keyword the resume carries only in a project', () => {
+    const project = {
+      name: 'Tidepool',
+      description: 'A queue',
+      bullets: ['Written in Rust'],
+      link: null,
+      technologies: null,
+    };
+    const [entry] = keywordCoverage(resume(), jobInfo(['Rust']), {
+      workExperience: [],
+      projects: [project],
+    });
+    expect(entry).toMatchObject({ verdict: 'experience', evidence: 'Written in Rust' });
+  });
 });

@@ -12,6 +12,10 @@ const { app } = createTestApp();
 const { StructuredCallError } = await import('../llm/structuredCall.js');
 
 const profile = {
+  summary: null,
+  projects: [],
+  certifications: [],
+  awards: [],
   workExperience: [],
   education: [],
   skills: ['TypeScript'],

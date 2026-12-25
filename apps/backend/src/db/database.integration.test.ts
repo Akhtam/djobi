@@ -8,7 +8,10 @@ vi.mock('./client.js', async () => {
   const { drizzle } = await import('drizzle-orm/pglite');
   const schema = await import('./schema.js');
   const integrationClient = new PGlite();
-  return { db: drizzle(integrationClient, { schema }), integrationClient };
+  const { migrate } = await import('drizzle-orm/pglite/migrator');
+  const db = drizzle(integrationClient, { schema });
+  const applyMigrations = () => migrate(db, { migrationsFolder: 'src/db/migrations' });
+  return { db, integrationClient, applyMigrations };
 });
 
 const {
@@ -21,41 +24,14 @@ const {
   replaceSnapshot: updateApplication,
   setStage: updateApplicationStage,
 } = (await import('./postgresApplicationStore.js')).postgresApplicationStore;
-const { integrationClient } = (await import('./client.js')) as unknown as {
+const { integrationClient, applyMigrations } = (await import('./client.js')) as unknown as {
   integrationClient: PGlite;
+  applyMigrations: () => Promise<void>;
 };
 
 beforeAll(async () => {
+  await applyMigrations();
   await integrationClient.exec(`
-    CREATE TABLE applications (
-      -- Mirrors \`db/schema.ts\`, including the default: the repository writes rows without an id,
-      -- as production does, and a fixture table that omitted it could only be inserted into by
-      -- tests that supplied one — which is how this table came to be exercised by reads alone.
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      -- No default, matching \`db/schema.ts\`: every real insert supplies a real \`userId\` now that
-      -- the store takes one, so the fixture \`INSERT\` below lists it explicitly instead.
-      user_id uuid NOT NULL,
-      company text NOT NULL,
-      role_title text NOT NULL,
-      job_url text NOT NULL,
-      job_info jsonb NOT NULL,
-      tailored_resume jsonb NOT NULL,
-      answers jsonb NOT NULL,
-      job_key text,
-      source text NOT NULL DEFAULT 'autofill',
-      stage text NOT NULL DEFAULT 'applied',
-      notes jsonb NOT NULL DEFAULT '[]'::jsonb,
-      raw_description text,
-      extraction_version text,
-      requirement_evidence jsonb,
-      bullet_provenance jsonb,
-      idempotency_key text,
-      created_at timestamp with time zone NOT NULL DEFAULT now()
-    );
-
-    CREATE UNIQUE INDEX applications_user_idempotency_key_idx
-      ON applications (user_id, idempotency_key);
-
     INSERT INTO applications
       (id, user_id, company, role_title, job_url, job_key, job_info, tailored_resume, answers,
        stage, created_at)

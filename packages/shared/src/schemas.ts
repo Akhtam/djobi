@@ -272,6 +272,44 @@ export const ProfileSchema: z.ZodObject<
 export type Profile = z.infer<typeof ProfileSchema>;
 
 /**
+ * The Profile fields a resume PDF prints around the Tailored Resume — every section tailoring leaves
+ * as written — plus its layout preferences. Sent to render a PDF, and kept on an Application so the
+ * same PDF can be rendered again after the Profile changes.
+ */
+export const ResumeProfileSchema: z.ZodObject<
+  Pick<
+    typeof ProfileSchema.shape,
+    | 'fullName'
+    | 'email'
+    | 'phone'
+    | 'location'
+    | 'links'
+    | 'summary'
+    | 'education'
+    | 'projects'
+    | 'certifications'
+    | 'awards'
+    | 'resumePageSize'
+    | 'showRolePrefix'
+  >,
+  z.core.$strip
+> = ProfileSchema.pick({
+  fullName: true,
+  email: true,
+  phone: true,
+  location: true,
+  links: true,
+  summary: true,
+  education: true,
+  projects: true,
+  certifications: true,
+  awards: true,
+  resumePageSize: true,
+  showRolePrefix: true,
+});
+export type ResumeProfile = z.infer<typeof ResumeProfileSchema>;
+
+/**
  * An empty Profile: the starting form for a new candidate and the base {@link parseProfile}
  * completes against. The schema itself deliberately has no defaults for these, so
  * `POST /profile` still rejects a body missing e.g. `fullName`.
@@ -699,25 +737,45 @@ export const QuestionAnswerSchema: z.ZodObject<
 export type QuestionAnswer = z.infer<typeof QuestionAnswerSchema>;
 
 /**
- * Where an Application sits in the interview pipeline, in pipeline order. Never null; defaults to
- * `'applied'`.
+ * Where an Application sits in the pipeline, in order. Never null; defaults to `'applied'`.
  *
- * `rejected_ats` (screened out before any human) and `rejected` (after contact) are separate enum
- * values rather than a flag, so they can't disagree with `stage`. Which stage a `rejected` row
- * came from isn't recorded.
+ * - `saved` — not sent yet: kept for later, or submitted without the site having confirmed it.
+ * - `no_reply` — sent, and nothing came back. Set by the candidate; the dashboard only suggests it.
+ * - `rejected_ats` (screened out before any human) and `rejected` (after contact) are separate
+ *   values rather than a flag, so they can't disagree with `stage`.
  *
- * There is no draft/submitted status: nothing in the flow can reliably observe a submission, so
- * don't add one without such an event.
+ * How it got here is {@link StageChangeSchema}'s.
  */
 export const ApplicationStageSchema: z.ZodEnum<{
   applied: 'applied';
+  no_reply: 'no_reply';
   offer: 'offer';
   onsite: 'onsite';
   phone_screen: 'phone_screen';
   rejected: 'rejected';
   rejected_ats: 'rejected_ats';
-}> = z.enum(['applied', 'rejected_ats', 'phone_screen', 'onsite', 'offer', 'rejected']);
+  saved: 'saved';
+}> = z.enum([
+  'saved',
+  'applied',
+  'no_reply',
+  'rejected_ats',
+  'phone_screen',
+  'onsite',
+  'offer',
+  'rejected',
+]);
 export type ApplicationStage = z.infer<typeof ApplicationStageSchema>;
+
+/** One entry of an Application's Stage History: the Stage it moved to, and when. */
+export const StageChangeSchema: z.ZodObject<
+  { stage: typeof ApplicationStageSchema; at: z.ZodString },
+  z.core.$strip
+> = z.object({
+  stage: ApplicationStageSchema,
+  at: z.string(),
+});
+export type StageChange = z.infer<typeof StageChangeSchema>;
 
 /**
  * How a note is filed. Interview questions are split out so "what did they ask me technically" is
@@ -826,7 +884,9 @@ export const ApplicationSchema: z.ZodObject<
     answers: z.ZodArray<typeof QuestionAnswerSchema>;
     source: z.ZodEnum<{ autofill: 'autofill'; manual: 'manual' }>;
     stage: typeof ApplicationStageSchema;
+    stageHistory: z.ZodArray<typeof StageChangeSchema>;
     notes: z.ZodArray<typeof NoteSchema>;
+    resumeProfile: z.ZodNullable<typeof ResumeProfileSchema>;
     rawDescription: z.ZodNullable<z.ZodString>;
     extractionVersion: z.ZodNullable<z.ZodString>;
     requirementEvidence: z.ZodNullable<z.ZodArray<typeof RequirementEvidenceSchema>>;
@@ -844,7 +904,16 @@ export const ApplicationSchema: z.ZodObject<
   answers: z.array(QuestionAnswerSchema),
   source: ApplicationSourceSchema,
   stage: ApplicationStageSchema,
+  /**
+   * Every Stage this has been in, oldest first, written by the server. Empty for a row saved before
+   * it was recorded and not moved since, so read `stage` for where it is now.
+   */
+  stageHistory: z.array(StageChangeSchema),
   notes: z.array(NoteSchema),
+  /**
+   * What the sent PDF printed around `tailoredResume`. `null` for older rows and manual entries.
+   */
+  resumeProfile: ResumeProfileSchema.nullable(),
   /**
    * The posting text as analyzed (`extractJob`'s input), kept so extraction can be re-run later.
    * `null` for older rows and for manual entries without posting text.
@@ -867,21 +936,25 @@ export type Application = z.infer<typeof ApplicationSchema>;
 
 /**
  * One row of `GET /applications`: everything an index view reads. Leaves out the posting text, which
- * dwarfs the rest and is shown for one Application at a time (`GET /applications/:id`), and two
- * provenance fields no list reads. Omitted rather than nulled: `null` already means "never recorded".
+ * dwarfs the rest and is shown for one Application at a time (`GET /applications/:id`), and three
+ * fields no list reads. Omitted rather than nulled: `null` already means "never recorded".
  */
 export const ApplicationListItemSchema: z.ZodObject<
-  Omit<typeof ApplicationSchema.shape, 'rawDescription' | 'extractionVersion' | 'bulletProvenance'>,
+  Omit<
+    typeof ApplicationSchema.shape,
+    'rawDescription' | 'extractionVersion' | 'bulletProvenance' | 'resumeProfile'
+  >,
   z.core.$strip
 > = ApplicationSchema.omit({
   rawDescription: true,
   extractionVersion: true,
   bulletProvenance: true,
+  resumeProfile: true,
 });
 export type ApplicationListItem = z.infer<typeof ApplicationListItemSchema>;
 
 /**
- * `POST /applications` body: {@link ApplicationSchema} minus `id`/`createdAt`. `stage` and
+ * `POST /applications` body: {@link ApplicationSchema} minus what the server assigns. `stage` and
  * `notes` must stay defaulted — the extension's save posts neither.
  */
 export const NewApplicationSchema: z.ZodObject<
@@ -895,19 +968,21 @@ export const NewApplicationSchema: z.ZodObject<
     source: z.ZodDefault<z.ZodEnum<{ autofill: 'autofill'; manual: 'manual' }>>;
     stage: z.ZodDefault<typeof ApplicationStageSchema>;
     notes: z.ZodDefault<z.ZodArray<typeof NoteSchema>>;
+    resumeProfile: z.ZodDefault<z.ZodNullable<typeof ResumeProfileSchema>>;
     rawDescription: z.ZodDefault<z.ZodNullable<z.ZodString>>;
     extractionVersion: z.ZodDefault<z.ZodNullable<z.ZodString>>;
     requirementEvidence: z.ZodDefault<z.ZodNullable<z.ZodArray<typeof RequirementEvidenceSchema>>>;
     bulletProvenance: z.ZodDefault<z.ZodNullable<z.ZodArray<typeof BulletProvenanceEntrySchema>>>;
   },
   z.core.$strip
-> = ApplicationSchema.omit({ id: true, createdAt: true }).extend({
+> = ApplicationSchema.omit({ id: true, createdAt: true, stageHistory: true }).extend({
   // Older rows may lack a URL; only new writes are validated. `HttpUrlSchema`, not `.url()`, so a
   // `javascript:` URL can't be stored and rendered as a link (see `httpUrl.ts`).
   jobUrl: HttpUrlSchema,
   source: ApplicationSourceSchema.default('autofill'),
   stage: ApplicationStageSchema.default('applied'),
   notes: z.array(NoteSchema).default([]),
+  resumeProfile: ResumeProfileSchema.nullable().default(null),
   rawDescription: z.string().nullable().default(null),
   // Auto-stamped: a caller never has to know this exists to get an accurate value, the same reason
   // `stage`/`notes` default rather than requiring every existing caller to state them.
@@ -935,6 +1010,7 @@ export const ApplicationSnapshotSchema: z.ZodObject<
     tailoredResume: typeof TailoredResumeSchema;
     answers: z.ZodArray<typeof QuestionAnswerSchema>;
     jobUrl: z.ZodURL;
+    resumeProfile: z.ZodDefault<z.ZodNullable<typeof ResumeProfileSchema>>;
     rawDescription: z.ZodDefault<z.ZodNullable<z.ZodString>>;
     extractionVersion: z.ZodDefault<z.ZodNullable<z.ZodString>>;
     requirementEvidence: z.ZodDefault<z.ZodNullable<z.ZodArray<typeof RequirementEvidenceSchema>>>;

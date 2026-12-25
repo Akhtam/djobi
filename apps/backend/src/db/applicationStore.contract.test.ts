@@ -13,14 +13,18 @@ vi.mock('./client.js', async () => {
   const { drizzle } = await import('drizzle-orm/pglite');
   const schema = await import('./schema.js');
   const contractClient = new PGlite();
-  return { db: drizzle(contractClient, { schema }), contractClient };
+  const { migrate } = await import('drizzle-orm/pglite/migrator');
+  const db = drizzle(contractClient, { schema });
+  const applyMigrations = () => migrate(db, { migrationsFolder: 'src/db/migrations' });
+  return { db, contractClient, applyMigrations };
 });
 
 const { inMemoryApplicationStore } = await import('./applicationStore.js');
 const { postgresApplicationStore } = await import('./postgresApplicationStore.js');
 const { BOOTSTRAP_USER_ID } = await import('./bootstrapUser.js');
-const { contractClient } = (await import('./client.js')) as unknown as {
+const { contractClient, applyMigrations } = (await import('./client.js')) as unknown as {
   contractClient: PGlite;
+  applyMigrations: () => Promise<void>;
 };
 
 /** The user every non-scoping test in this suite writes and reads as. */
@@ -29,40 +33,9 @@ const USER_A = BOOTSTRAP_USER_ID;
 const USER_B = '00000000-0000-4000-8000-000000000099';
 
 beforeAll(async () => {
-  // Mirrors `db/schema.ts`, including every default — the store writes rows without an id, a
-  // stage or notes, exactly as production does.
-  await contractClient.exec(`
-    CREATE TABLE users (
-      id uuid PRIMARY KEY,
-      created_at timestamp with time zone NOT NULL DEFAULT now()
-    );
-
-    INSERT INTO users (id) VALUES ('${USER_A}'), ('${USER_B}');
-
-    CREATE TABLE applications (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id uuid NOT NULL REFERENCES users(id),
-      company text NOT NULL,
-      role_title text NOT NULL,
-      job_url text NOT NULL,
-      job_info jsonb NOT NULL,
-      tailored_resume jsonb NOT NULL,
-      answers jsonb NOT NULL,
-      job_key text,
-      source text NOT NULL DEFAULT 'autofill',
-      stage text NOT NULL DEFAULT 'applied',
-      notes jsonb NOT NULL DEFAULT '[]'::jsonb,
-      raw_description text,
-      extraction_version text,
-      requirement_evidence jsonb,
-      bullet_provenance jsonb,
-      idempotency_key text,
-      created_at timestamp with time zone NOT NULL DEFAULT now()
-    );
-
-    CREATE UNIQUE INDEX applications_user_idempotency_key_idx
-      ON applications (user_id, idempotency_key);
-  `);
+  // The real migrations, so this suite also proves they apply and match `schema.ts`.
+  await applyMigrations();
+  await contractClient.query('INSERT INTO users (id) VALUES ($1)', [USER_B]);
 });
 
 const JOB_INFO = {
@@ -344,6 +317,25 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
       expect(summary).toMatchObject({ count: 1, latest: { id: older.id, stage: 'rejected' } });
     });
 
+    it('puts an application already sent ahead of a newer one only saved for later', async () => {
+      const sent = await store.create(USER_A, newApplication({ stage: 'applied' }));
+      await afterAMoment();
+      await store.create(USER_A, newApplication({ stage: 'saved' }));
+
+      expect(await store.duplicateSummary(USER_A, 'https://example.com/jobs/1')).toMatchObject({
+        count: 1,
+        latest: { id: sent.id, stage: 'applied' },
+      });
+    });
+
+    it('still finds one that is only saved', async () => {
+      const saved = await store.create(USER_A, newApplication({ stage: 'saved' }));
+      expect(await store.duplicateSummary(USER_A, 'https://example.com/jobs/1')).toMatchObject({
+        count: 1,
+        latest: { id: saved.id, stage: 'saved' },
+      });
+    });
+
     it('does not treat a different posting on the same host as the same job', async () => {
       await store.create(USER_A, newApplication({ jobUrl: 'https://example.com/jobs/1' }));
 
@@ -453,6 +445,95 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
         await store.setStage(USER_A, '00000000-0000-4000-8000-0000000000ff', 'rejected'),
       ).toBeNull();
     });
+  });
+
+  describe('stage history', () => {
+    const stagesOf = async (id: string) =>
+      (await store.byId(USER_A, id))?.stageHistory.map((change) => change.stage);
+
+    it('starts with the stage an application was created in', async () => {
+      const { id, application } = await store.create(USER_A, newApplication({ stage: 'saved' }));
+
+      expect(await stagesOf(id)).toEqual(['saved']);
+      expect(application?.stageHistory[0]?.at).toBe(application?.createdAt);
+    });
+
+    it('records every move, oldest first, with when it happened', async () => {
+      const { id } = await store.create(USER_A, newApplication());
+      await afterAMoment();
+      await store.setStage(USER_A, id, 'phone_screen');
+      await afterAMoment();
+      await store.setStage(USER_A, id, 'rejected');
+
+      expect(await stagesOf(id)).toEqual(['applied', 'phone_screen', 'rejected']);
+      const times = (await store.byId(USER_A, id))!.stageHistory.map((change) => change.at);
+      expect(times).toEqual([...new Set(times)].sort());
+    });
+
+    it('records nothing when the stage is set to what it already is', async () => {
+      const { id } = await store.create(USER_A, newApplication());
+      await store.setStage(USER_A, id, 'applied');
+      expect(await stagesOf(id)).toEqual(['applied']);
+    });
+
+    it('keeps both of two moves made at once', async () => {
+      const { id } = await store.create(USER_A, newApplication());
+      await Promise.all([
+        store.setStage(USER_A, id, 'phone_screen'),
+        store.setStage(USER_A, id, 'onsite'),
+      ]);
+      expect((await stagesOf(id))?.toSorted()).toEqual(['applied', 'onsite', 'phone_screen']);
+    });
+
+    it('is left alone by a re-save and by a retried create', async () => {
+      const { source: _s, stage: _g, notes: _n, ...snapshot } = newApplication();
+      const { id } = await store.create(USER_A, newApplication(), 'run-1');
+      await store.setStage(USER_A, id, 'onsite');
+
+      await store.replaceSnapshot(USER_A, id, snapshot);
+      await store.create(USER_A, newApplication(), 'run-1');
+      expect(await stagesOf(id)).toEqual(['applied', 'onsite']);
+    });
+  });
+
+  describe('setStage from an expected stage', () => {
+    it('moves an application still in that stage', async () => {
+      const { id } = await store.create(USER_A, newApplication({ stage: 'saved' }));
+      await expect(store.setStage(USER_A, id, 'applied', 'saved')).resolves.toMatchObject({
+        id,
+        stage: 'applied',
+      });
+    });
+
+    it('leaves one that has moved on, answering with the stage it is in', async () => {
+      const { id } = await store.create(USER_A, newApplication({ stage: 'onsite' }));
+      await expect(store.setStage(USER_A, id, 'applied', 'saved')).resolves.toMatchObject({
+        id,
+        stage: 'onsite',
+      });
+      expect((await store.byId(USER_A, id))?.stageHistory).toHaveLength(1);
+    });
+  });
+
+  it('keeps the resume header an application was sent with', async () => {
+    const resumeProfile = {
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      phone: null,
+      location: null,
+      links: { linkedin: null, portfolio: null, github: null },
+      summary: 'Backend engineer.',
+      education: [],
+      projects: [],
+      certifications: [],
+      awards: [],
+      resumePageSize: 'A4' as const,
+      showRolePrefix: true,
+    };
+    const { id } = await store.create(USER_A, newApplication({ resumeProfile }));
+
+    expect((await store.byId(USER_A, id))?.resumeProfile).toEqual(resumeProfile);
+    expect((await store.list(USER_A))[0]).not.toHaveProperty('resumeProfile');
   });
 
   describe('appendNote', () => {

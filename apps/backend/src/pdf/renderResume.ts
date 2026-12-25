@@ -292,8 +292,9 @@ function contactLine(profile: RenderResumePdfProfile): string {
 }
 
 /**
- * Lays the resume out at one density; returns the bytes and page count. Contact info and education
- * come from `profile`; skills and experience from `tailoredResume`.
+ * Lays the resume out at one density; returns the bytes and page count. Skills and experience come
+ * from `tailoredResume`; everything else is printed as `profile` has it. An empty optional section
+ * gets no heading. `preflightResume.ts` checks this same order.
  */
 async function renderAtDensity(
   profile: RenderResumePdfProfile,
@@ -324,6 +325,11 @@ async function renderAtDensity(
   });
   layout.advance(14);
 
+  if (profile.summary?.trim()) {
+    layout.drawParagraph(profile.summary.trim(), layout.bodyStyle());
+    layout.advance(density.sectionGap);
+  }
+
   layout.drawSectionTitle('Skills', true);
   layout.drawParagraph(tailoredResume.skills.join(', '), layout.bodyStyle());
 
@@ -352,6 +358,29 @@ async function renderAtDensity(
     }
   });
 
+  if (profile.projects.length > 0) {
+    layout.drawSectionTitle('Projects', false);
+    profile.projects.forEach((project, index) => {
+      if (index > 0) layout.advance(density.entryGap);
+      layout.drawParagraph(project.name, { font: bold, size: BODY_SIZE });
+      if (project.link)
+        layout.drawParagraph(project.link, {
+          font: regular,
+          size: DATES_SIZE,
+          color: GREY_TEXT,
+        });
+      if (project.description) layout.drawParagraph(project.description, layout.bodyStyle());
+      for (const bullet of project.bullets) {
+        layout.advance(density.bulletGap);
+        layout.drawParagraph(`• ${bullet}`, layout.bodyStyle(), BULLET_INDENT);
+      }
+      if (project.technologies?.length) {
+        layout.advance(density.bulletGap);
+        layout.drawParagraph(project.technologies.join(', '), layout.bodyStyle());
+      }
+    });
+  }
+
   if (profile.education.length > 0) {
     layout.drawSectionTitle('Education', false);
     for (const entry of profile.education) {
@@ -359,6 +388,25 @@ async function renderAtDensity(
       const field = entry.field ? `, ${entry.field}` : '';
       const year = entry.graduationYear ? ` (${entry.graduationYear})` : '';
       layout.drawParagraph(`${entry.degree}${field} — ${entry.school}${year}`, layout.bodyStyle());
+    }
+  }
+
+  const honours = [
+    ['Certifications', profile.certifications],
+    ['Awards', profile.awards],
+  ] as const;
+  for (const [title, entries] of honours) {
+    if (entries.length === 0) continue;
+    layout.drawSectionTitle(title, false);
+    for (const entry of entries) {
+      layout.advance(density.bulletGap);
+      const { name, issuer, date } = entry;
+      layout.drawParagraph(
+        `${[name, issuer].filter(Boolean).join(' — ')}${date ? ` (${date})` : ''}`,
+        layout.bodyStyle(),
+      );
+      if ('description' in entry && entry.description)
+        layout.drawParagraph(entry.description, layout.bodyStyle(), BULLET_INDENT);
     }
   }
 
