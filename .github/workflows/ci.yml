@@ -124,9 +124,101 @@ jobs:
 
       - run: pnpm test
 
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        # The version docker-compose.yml runs.
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: djobi
+          POSTGRES_PASSWORD: djobi
+          POSTGRES_DB: djobi
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U djobi -d djobi"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://djobi:djobi@127.0.0.1:5432/djobi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 11
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # A schema change without its migration makes this write one.
+      - name: Check that schema.ts has no change without a migration
+        run: |
+          pnpm db:generate
+          if [[ -n "$(git status --porcelain apps/backend/src/db/migrations)" ]]; then
+            git status --porcelain apps/backend/src/db/migrations
+            echo "schema.ts and the migrations differ. Run pnpm db:generate and commit the result."
+            exit 1
+          fi
+
+      # The tests run the migrations in PGlite; this is the real driver and server.
+      - name: Apply the migrations, twice
+        run: |
+          pnpm db:migrate
+          pnpm db:migrate
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure the backend with throwaway values
+        run: |
+          cp apps/backend/.env.example apps/backend/.env
+          echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" >> apps/backend/.env
+          echo "OPENROUTER_API_KEY=unused" >> apps/backend/.env
+
+      - run: docker compose build
+
+      # Returns once the backend is healthy, which needs the migrations to have applied.
+      - run: docker compose up -d
+
+      # 401 is the backend asking for a session; a route nginx doesn't proxy answers 404 or 405.
+      - name: Check the dashboard and every route it proxies
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+            --output /dev/null http://127.0.0.1:5174/
+          expect() {
+            local status
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --header 'content-type: application/json' "${@:2}")
+            echo "$status ${*:2}"
+            [[ "$status" == "$1" ]]
+          }
+          expect 200 http://127.0.0.1:5174/api/auth/get-session
+          expect 401 http://127.0.0.1:5174/applications
+          expect 401 http://127.0.0.1:5174/profile
+          expect 401 --request POST --data '{}' http://127.0.0.1:5174/extract-job
+          expect 401 --request POST --data '{}' http://127.0.0.1:5174/render-resume-pdf
+
+      - if: failure()
+        run: docker compose logs
+
   check:
     if: always()
-    needs: [format, lint, typecheck, build, test]
+    needs: [format, lint, typecheck, build, test, migrations, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
@@ -137,13 +229,17 @@ jobs:
           echo "typecheck: ${{ needs.typecheck.result }}"
           echo "build: ${{ needs.build.result }}"
           echo "test: ${{ needs.test.result }}"
+          echo "migrations: ${{ needs.migrations.result }}"
+          echo "docker: ${{ needs.docker.result }}"
 
           if [[
             "${{ needs.format.result }}" != "success" ||
             "${{ needs.lint.result }}" != "success" ||
             "${{ needs.typecheck.result }}" != "success" ||
             "${{ needs.build.result }}" != "success" ||
-            "${{ needs.test.result }}" != "success"
+            "${{ needs.test.result }}" != "success" ||
+            "${{ needs.migrations.result }}" != "success" ||
+            "${{ needs.docker.result }}" != "success"
           ]]; then
             echo "One or more required jobs failed or were skipped."
             exit 1
