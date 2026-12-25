@@ -68,20 +68,23 @@ export const STAGE_LABELS: Record<ApplicationStage, string> = {
   rejected: 'Rejected',
 };
 
+type Dated = Pick<ApplicationListItem, 'stage' | 'createdAt' | 'stageHistory'>;
+
+/**
+ * When the candidate applied; for a job still only saved, when it was saved. Rows without an
+ * `applied` entry in their history use the save date too.
+ */
+export function appliedOrSavedAt({ createdAt, stageHistory }: Dated): string {
+  return stageHistory.findLast(({ stage }) => stage === 'applied')?.at ?? createdAt;
+}
+
 /** How long to wait for an answer before suggesting there won't be one. */
 const NO_REPLY_AFTER_DAYS = 30;
 
-/**
- * How many days `application` has waited in `applied`, or `null` while that is unremarkable. From
- * when it was applied to; rows older than the stage history count from when they were saved.
- */
-export function daysWithoutReply(
-  application: Pick<ApplicationListItem, 'stage' | 'createdAt' | 'stageHistory'>,
-  now: Date,
-): number | null {
+/** How many days `application` has waited in `applied`, or `null` while that is unremarkable. */
+export function daysWithoutReply(application: Dated, now: Date): number | null {
   if (application.stage !== 'applied') return null;
-  const applied = application.stageHistory.findLast(({ stage }) => stage === 'applied');
-  const since = new Date(applied?.at ?? application.createdAt);
+  const since = new Date(appliedOrSavedAt(application));
   const days = Math.floor((now.getTime() - since.getTime()) / 86_400_000);
   return days >= NO_REPLY_AFTER_DAYS ? days : null;
 }

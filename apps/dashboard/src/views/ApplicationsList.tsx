@@ -17,6 +17,7 @@ import { stageFilterIcon } from '../components/StageFilterIcon';
 import { formatDate } from '../lib/format';
 import type { DashboardClient } from '../lib/dashboardClient';
 import {
+  appliedOrSavedAt,
   IN_PROGRESS_STAGES,
   REJECTION_FILTER_LABELS,
   REJECTION_FILTERS,
@@ -107,8 +108,8 @@ export function ApplicationsList({
         })
         .sort((a, b) =>
           sort === 'oldest'
-            ? a.createdAt.localeCompare(b.createdAt)
-            : b.createdAt.localeCompare(a.createdAt),
+            ? appliedOrSavedAt(a).localeCompare(appliedOrSavedAt(b))
+            : appliedOrSavedAt(b).localeCompare(appliedOrSavedAt(a)),
         ),
     [rejection, searchMatches, sort, stage],
   );
@@ -295,8 +296,9 @@ export function ApplicationsList({
                       <NoReplySuggestion application={application} onStageChange={onStageChange} />
                     </td>
                     <td data-label="Applied" className="application-table__date">
-                      <time dateTime={application.createdAt}>
-                        {formatDate(application.createdAt)}
+                      {application.stage === 'saved' ? 'Saved ' : null}
+                      <time dateTime={appliedOrSavedAt(application)}>
+                        {formatDate(appliedOrSavedAt(application))}
                       </time>
                     </td>
                   </tr>

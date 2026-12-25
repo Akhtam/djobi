@@ -6,6 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { createFixtureDashboardClient } from '../lib/dashboardClient';
+import { fixtureApplications } from '../lib/fixtures';
 import { PAGE_SIZE } from '../lib/useHashRoute';
 import { manyApplications, renderDashboard, rowFor } from './test-utils';
 
@@ -55,6 +56,36 @@ describe('applications list', () => {
     await user.click(screen.getByRole('button', { name: 'Sort by applied date, newest first' }));
     expect(heading).toHaveAttribute('aria-sort', 'descending');
     expect(window.location.hash).toBe('#/');
+  });
+
+  it('dates and sorts each row by when it was applied to, and a saved job by when it was saved', async () => {
+    const [base] = structuredClone(fixtureApplications);
+    const row = (
+      id: string,
+      stage: 'saved' | 'applied',
+      createdAt: string,
+      appliedAt?: string,
+    ) => ({
+      ...base!,
+      id,
+      roleTitle: id,
+      stage,
+      createdAt,
+      stageHistory: [
+        { stage: 'saved' as const, at: createdAt },
+        ...(appliedAt ? [{ stage: 'applied' as const, at: appliedAt }] : []),
+      ],
+    });
+    const client = createFixtureDashboardClient([
+      row('Later', 'saved', '2026-02-10T12:00:00.000Z'),
+      row('Sent', 'applied', '2026-01-05T12:00:00.000Z', '2026-03-20T12:00:00.000Z'),
+    ]);
+    renderDashboard({ client });
+    await screen.findByRole('link', { name: 'Sent' });
+
+    const [, first, second] = screen.getAllByRole('row');
+    expect(first).toHaveTextContent(/Sent.*Mar 20, 2026/);
+    expect(second).toHaveTextContent(/Later.*Saved Feb 10, 2026/);
   });
 
   it('filters by stage', async () => {
