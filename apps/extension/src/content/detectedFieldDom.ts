@@ -12,6 +12,7 @@
  */
 import { labelsMatch, optionFor, uniqueMatch, type DetectedField } from '@djobi/shared';
 import { collapseWhitespace, getSignal, isInstanceOf } from './pageSignals';
+import { samePlace } from './places';
 
 /**
  * Native choice inputs — one question's mutually-exclusive (radio) or multi-select (checkbox)
@@ -25,11 +26,15 @@ export const NATIVE_CHOICE_SELECTOR = 'input[type="radio"], input[type="checkbox
  */
 const ARIA_CHOICE_SELECTOR = '[role="radio"], [role="checkbox"], button[aria-pressed]';
 
-/** The choices in a group: its native inputs, or its ARIA stand-ins when it has no native ones. */
+/**
+ * The choices in a group: its native inputs, or their ARIA stand-ins. A single native input beside
+ * several stand-ins only mirrors them — Ashby keeps a hidden checkbox behind its Yes/No buttons.
+ */
 export function choicesIn(container: Element): Element[] {
   const native = Array.from(container.querySelectorAll(NATIVE_CHOICE_SELECTOR));
-  if (native.length > 0) return native;
-  return Array.from(container.querySelectorAll(ARIA_CHOICE_SELECTOR));
+  if (native.length > 1) return native;
+  const aria = Array.from(container.querySelectorAll(ARIA_CHOICE_SELECTOR));
+  return native.length === 0 || aria.length > 1 ? aria : native;
 }
 
 /**
@@ -132,7 +137,8 @@ function choiceCandidatesIn(field: DetectedField, scope: Element | Document): re
 
 /**
  * The element to act on for `answer`, resolved within the field's scope: the recorded selector
- * first, then a label scan. Synchronous — `fillForm.fillCombobox` polls it for late-mounting
+ * first, then a label scan, which for a combobox also accepts a place spelled out in full
+ * ({@link samePlace}). Synchronous — `fillForm.fillCombobox` polls it for late-mounting
  * options.
  */
 export function resolveChoice(
@@ -149,5 +155,10 @@ export function resolveChoice(
   const recorded = selector ? scope.querySelector<HTMLElement>(selector) : null;
   if (recorded) return { ok: true, element: recorded };
 
-  return resolveChoiceAmong(doc, choiceCandidatesIn(field, scope), answer);
+  const candidates = choiceCandidatesIn(field, scope);
+  const named = resolveChoiceAmong(doc, candidates, answer);
+  if (named.ok || field.elementRole !== 'combobox') return named;
+
+  const place = uniqueMatch(candidates, (choice) => samePlace(answer, choiceLabel(doc, choice)));
+  return place ? { ok: true, element: place as HTMLElement } : named;
 }

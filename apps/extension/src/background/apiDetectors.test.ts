@@ -185,6 +185,23 @@ describe('enrichWithApiOracle', () => {
       expect(result[0]).toEqual(fields[0]);
     });
 
+    it('matches a question so long that the page scan cut it short', async () => {
+      const long = `I certify that ${'every answer given here is true and '.repeat(12)}complete.`;
+      const cut = question(long.slice(0, 300));
+      const questions = [{ label: long, required: true, fields: [] }];
+      const url = 'https://boards.greenhouse.io/acme/jobs/1';
+
+      const [matched] = await enrichWithApiOracle(url, [cut], stubFetch({ questions }));
+      expect(matched).toEqual({ ...cut, required: true });
+
+      // Two that start the same could each be it.
+      const twins = [...questions, { ...questions[0]!, label: `${long} Twice.` }];
+      expect(await enrichWithApiOracle(url, [cut], stubFetch({ questions: twins }))).toEqual([cut]);
+      // A short label is only ever matched whole.
+      const short = question('I certify');
+      expect(await enrichWithApiOracle(url, [short], stubFetch({ questions }))).toEqual([short]);
+    });
+
     it('leaves options alone when the matching question lists no choices', async () => {
       const fields = [question('Why do you want to work here?')];
       const noChoices = {
@@ -198,22 +215,6 @@ describe('enrichWithApiOracle', () => {
       );
 
       expect(result[0]!.options).toBeUndefined();
-    });
-  });
-
-  describe('Ashby', () => {
-    // Ashby's public posting API answers 401 and no public path serves its form schema; see the
-    // note in `apiDetectors.ts`.
-    it('recognizes no Ashby URL, because no Ashby oracle exists to be fooled into a 401', async () => {
-      const fetchImpl = stubFetch({});
-
-      await enrichWithApiOracle(
-        'https://jobs.ashbyhq.com/acme/9f8b1c2d-0000-1111-2222-333344445555',
-        [],
-        fetchImpl,
-      );
-
-      expect(fetchImpl).not.toHaveBeenCalled();
     });
   });
 

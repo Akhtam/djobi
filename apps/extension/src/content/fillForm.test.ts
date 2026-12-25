@@ -1057,6 +1057,42 @@ describe('waiting on a combobox menu', () => {
     listbox.replaceChildren(option);
   }
 
+  /** Ashby's location search: a pressed result stays in the input, spelled as the site has it. */
+  function placeSearch(...places: string[]) {
+    const { trigger } = menu('input', (listbox) => {
+      listbox.replaceChildren(
+        ...places.map((place) => {
+          const option = document.createElement('div');
+          option.setAttribute('role', 'option');
+          option.textContent = place;
+          option.addEventListener('click', () => {
+            (trigger as HTMLInputElement).value = place;
+            trigger.setAttribute('aria-expanded', 'false');
+          });
+          return option;
+        }),
+      );
+    });
+    return trigger as HTMLInputElement;
+  }
+
+  it('picks the place a site spells out in full', async () => {
+    const trigger = placeSearch(
+      'San Francisco, California, United States',
+      'San Francisco, Córdoba, Argentina',
+    );
+    const { filled } = await timedFill([combobox('c')], { c: 'San Francisco, CA' });
+    expect(filled).toEqual(['c']);
+    expect(trigger.value).toBe('San Francisco, California, United States');
+  });
+
+  it('leaves a place empty when two results could be it', async () => {
+    const trigger = placeSearch('Portland, Oregon, United States', 'Portland City, Oregon, USA');
+    const { filled } = await timedFill([combobox('c')], { c: 'Portland, OR' });
+    expect(filled).toEqual([]);
+    expect(trigger.value).toBe('');
+  });
+
   it('does not make the candidate wait twice over for each combobox that never opens', async () => {
     const ids = ['c1', 'c2', 'c3', 'c4', 'c5'];
     document.body.innerHTML = ids

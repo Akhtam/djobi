@@ -52,7 +52,7 @@ flowchart LR
     backend("Hono backend · 127.0.0.1:5391<br/>cors allowlist → json-only CSRF guard<br/>GET /healthz (public)<br/>/api/auth/* (Better Auth)<br/>requireAuth → userId<br/>POST /extract-job /tailor-resume<br/>/answer-questions /answer-chat<br/>GET|POST /profile (+extract-resume)<br/>/applications CRUD, stage, notes<br/>POST /render-resume-pdf (@libpdf)<br/>onError → {error, code} JSON")
     llm("OpenRouter (one key)<br/>gemini-3.1-flash-lite → extractJob, extractResume<br/>claude-sonnet-5 → tailorResume, answerQuestions, answerChat<br/>data_collection: deny · 1 semantic retry")
     db[("Postgres<br/>drizzle node-postgres<br/>users · session/account<br/>profiles (jsonb) · applications")]
-    atsApi("Public ATS APIs (called from service worker)<br/>boards-api.greenhouse.io<br/>api.smartrecruiters.com · *.workable.com<br/>→ required flags + real choice labels")
+    atsApi("ATS form schemas (called from service worker)<br/>boards-api.greenhouse.io · jobs.ashbyhq.com<br/>api.smartrecruiters.com · *.workable.com<br/>→ required flags + real choice labels")
   end
 
   cs --> form
@@ -108,7 +108,7 @@ their page closes.
 
 1. Content script decides a page is an application form (`detect.ts`) and reports its fields to the
    worker.
-2. Worker stores them per frame and, if the URL is Greenhouse, SmartRecruiters or Workable, fills in
+2. Worker stores them per frame and, if the URL is Greenhouse, Ashby, SmartRecruiters or Workable, fills in
    details from that ATS's API.
 3. Candidate pastes or scrapes the Job Description in the panel and clicks **Analyze**.
 4. Worker checks for a duplicate first, then extracts Job Info (`POST /extract-job`). The panel shows

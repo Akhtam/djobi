@@ -48,6 +48,23 @@ describe('watchForConfirmation', () => {
     expect(onConfirmed).toHaveBeenCalledTimes(1);
   });
 
+  it("takes Ashby's success message in whatever words the company wrote", async () => {
+    const onConfirmed = watch();
+    await show(
+      '<div class="_a1 ashby-application-form-success-container"><h2>Success</h2><p>Talk soon!</p></div>',
+      500,
+    );
+    expect(onConfirmed).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not take Ashby's failure message", async () => {
+    const onConfirmed = watch();
+    await show(
+      '<div class="ashby-application-form-failure-container"><h2>We couldn\'t submit your application</h2></div>',
+    );
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
   it('does not take words that were on the form all along', async () => {
     document.body.innerHTML = `${FORM}<p>Once your application has been submitted, we review it.</p>`;
     const onConfirmed = watch();

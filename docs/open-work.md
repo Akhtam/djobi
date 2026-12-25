@@ -29,8 +29,8 @@ What is unbuilt, unverified or undecided. Delete an entry when it's done.
 - **Prompt caching and the output token limit** for `tailorResume`, on a Profile with about 15 bullets
   per role.
 - **SmartRecruiters and Workable schema lookups**, which come from documentation only.
-- **Ashby re-mounts:** whether `data-djobi-id` survives one. If not, only the label fallback in
-  `findAnswerForField` recovers the answers.
+- **A real Ashby submission.** Detection, the schema lookup and filling are checked in a live browser with
+  writes blocked; nothing has been uploaded or sent.
 - **Submission confirmation** (`content/submissionConfirmation.ts`) on real ATS pages: its wording is
   English only, and only fixtures exercise it.
 - **The two-step flow in Chrome:** Analyze, Tailor, Quick fill, a form with several pages, and a real
@@ -40,8 +40,8 @@ What is unbuilt, unverified or undecided. Delete an entry when it's done.
 
 ## Gaps and ideas
 
-- **No Ashby schema lookup.** The one working endpoint and what it needs are described in
-  `background/apiDetectors.ts`.
+- **A question's help text isn't read.** Ashby shows a description under some questions ("Please list your
+  city and country"), which neither the candidate's panel nor the model sees.
 - **Stored provenance is mostly unread.** `bulletProvenance` has no reader, and nothing re-runs extraction
   over rows with an older `extractionVersion`.
 - **Reading a posting the extension isn't looking at**, from a pasted URL or an open LinkedIn Easy Apply

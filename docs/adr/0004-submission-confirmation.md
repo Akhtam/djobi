@@ -17,7 +17,7 @@ saving can lose the record. Response rates and the wait for a reply also depend 
 Pressing Submit records the Application at once in the `saved` Stage, with the answers as the form held
 them. It moves to `applied` when either
 
-- the page confirms it within 10 minutes: confirmation wording appears
+- the page confirms it within 10 minutes: confirmation wording, or Ashby's success message, appears
   (`content/submissionConfirmation.ts`); or
 - the candidate says so in the panel, which asks while the submission is pending.
 

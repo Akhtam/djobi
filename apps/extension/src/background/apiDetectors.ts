@@ -1,4 +1,5 @@
 import {
+  MAX_LABEL_LENGTH,
   labelsMatch,
   normalizeLabel,
   uniqueMatch,
@@ -24,14 +25,19 @@ interface QuestionPatch {
   optionLabels?: string[] | undefined;
 }
 
+interface SchemaRequest {
+  url: string;
+  body?: string;
+}
+
 export interface AtsOracle {
   /** Platform name, for diagnostics. */
   readonly name: string;
   /**
-   * The schema request for `url`, or `null` if this platform doesn't recognize it. A plain GET; add
-   * a request `init` only when a working platform needs a POST.
+   * The schema request for `url`, or `null` if this platform doesn't recognize it. A GET, unless
+   * `body` makes it a JSON POST.
    */
-  request(url: string): { url: string } | null;
+  request(url: string): SchemaRequest | null;
   /** Projects a parsed schema response into patches keyed by normalized question label. */
   patches(response: unknown): Map<string, QuestionPatch>;
 }
@@ -70,8 +76,15 @@ function applyPatches(
 ): { fields: DetectedField[]; matched: number } {
   let matched = 0;
 
+  function patchFor(label: string): QuestionPatch | undefined {
+    const key = normalizeLabel(label);
+    if (patches.has(key) || label.length < MAX_LABEL_LENGTH) return patches.get(key);
+    // The scan cut this one short; the schema has it whole.
+    return uniqueMatch([...patches], ([question]) => question.startsWith(key))?.[1];
+  }
+
   const patched = fields.map((field) => {
-    const patch = patches.get(normalizeLabel(field.label));
+    const patch = patchFor(field.label);
     if (!patch) return field;
     matched++;
 
@@ -88,7 +101,7 @@ function applyPatches(
 }
 
 // --- Greenhouse -------------------------------------------------------------------------------
-// The only platform whose request/response shape is confirmed against a live posting.
+// Request and response shape confirmed against live postings.
 
 interface GreenhouseResponse {
   questions: {
@@ -201,19 +214,92 @@ const greenhouse: AtsOracle = {
   },
 };
 
+// --- Ashby ------------------------------------------------------------------------------------
+// Confirmed against live postings, but internal: this is the query Ashby's own job page sends, and
+// it can change without notice. Its public APIs either need an employer's key or carry no form.
+
+interface AshbyForm {
+  sections: {
+    isHidden: boolean | null;
+    fieldEntries: {
+      isRequired: boolean | null;
+      isHidden: boolean | null;
+      field: { title: string; selectableValues?: { label: string }[] };
+    }[];
+  }[];
+}
+
+interface AshbyResponse {
+  data: { jobPosting: { applicationForm: AshbyForm; surveyForms: AshbyForm[] | null } | null };
+}
+
+const ASHBY_QUERY = `query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {
+  jobPosting(
+    organizationHostedJobsPageName: $organizationHostedJobsPageName
+    jobPostingId: $jobPostingId
+  ) {
+    applicationForm { ...FormParts }
+    surveyForms { ...FormParts }
+  }
+}
+fragment FormParts on FormRender {
+  sections { isHidden fieldEntries { field isRequired isHidden } }
+}`;
+
+const ashby: AtsOracle = {
+  name: 'Ashby',
+
+  request(url) {
+    const parsed = parseUrl(url);
+    if (parsed?.hostname !== 'jobs.ashbyhq.com') return null;
+
+    // `/{company}/{posting}`, then nothing, `/application` or an embed's query string.
+    const path = parsed.pathname.match(
+      /^\/([^/]+)\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/|$)/i,
+    );
+    if (!path?.[1] || !path[2]) return null;
+
+    let company: string;
+    try {
+      company = decodeURIComponent(path[1]);
+    } catch {
+      return null;
+    }
+    return {
+      url: 'https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting',
+      body: JSON.stringify({
+        operationName: 'ApiJobPosting',
+        variables: { organizationHostedJobsPageName: company, jobPostingId: path[2] },
+        query: ASHBY_QUERY,
+      }),
+    };
+  },
+
+  patches(response) {
+    const posting = (response as AshbyResponse).data.jobPosting;
+    const forms = posting ? [posting.applicationForm, ...(posting.surveyForms ?? [])] : [];
+    return new Map(
+      forms
+        .flatMap((form) => form.sections)
+        .filter((section) => !section.isHidden)
+        .flatMap((section) => section.fieldEntries)
+        .filter((entry) => !entry.isHidden)
+        .map(({ field, isRequired }) => [
+          // Titles are typed by employers and carry line breaks and hard spaces the page collapses.
+          normalizeLabel(field.title.replace(/\s+/g, ' ')),
+          {
+            required: isRequired ?? undefined,
+            optionLabels: field.selectableValues?.map((value) => value.label),
+          },
+        ]),
+    );
+  },
+};
+
 // ----------------------------------------------------------------------------------------------
 // SmartRecruiters and Workable are UNVERIFIED: their shapes come from documentation, not a live
 // call (see `docs/ats-platform-detection.md`). Both fail safe; confirm against a real posting
 // before relying on them.
-//
-// No Ashby oracle: its public posting API returns 401 and the board API has no form schema. The
-// one working source is the internal, unguaranteed
-//   POST https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting
-//   jobPosting(organizationHostedJobsPageName, jobPostingId) {
-//     applicationForm { sections { fieldEntries { field isRequired } } }
-//   }
-// which would need a POST `init` on `AtsOracle.request` and `https://jobs.ashbyhq.com/*` in
-// `manifest.ts`'s `host_permissions`.
 // ----------------------------------------------------------------------------------------------
 
 interface SmartRecruitersResponse {
@@ -345,8 +431,8 @@ function warnOnUnpairedOptions(scanned: DetectedField[], carried: DetectedField[
   });
 }
 
-/** Greenhouse first — the one confirmed live. A given URL only ever matches one of these. */
-const ORACLES: readonly AtsOracle[] = [greenhouse, smartRecruiters, workable];
+/** A given URL only ever matches one of these. */
+const ORACLES: readonly AtsOracle[] = [greenhouse, ashby, smartRecruiters, workable];
 
 /** How long one schema request may take before the DOM scan is used as it stands. */
 const SCHEMA_TIMEOUT_MS = 10_000;
@@ -360,7 +446,7 @@ const MAX_CACHED_SCHEMAS = 20;
 type Patches = Map<string, QuestionPatch>;
 
 /**
- * Schemas by request URL, in flight included, so reports sharing a posting share one request. Keyed
+ * Schemas by request, in flight included, so reports sharing a posting share one request. Keyed
  * by the `fetch` that loaded them, so one test's stub never answers for another's.
  */
 const schemaCaches = new WeakMap<
@@ -375,10 +461,19 @@ const schemaCaches = new WeakMap<
  */
 async function loadPatches(
   oracle: AtsOracle,
-  url: string,
+  { url, body }: SchemaRequest,
   fetchImpl: typeof fetch,
 ): Promise<Patches | null> {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(SCHEMA_TIMEOUT_MS) });
+  const res = await fetchImpl(url, {
+    signal: AbortSignal.timeout(SCHEMA_TIMEOUT_MS),
+    ...(body && {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+      // The posting is public; the candidate's cookies have no part in asking for it.
+      credentials: 'omit' as const,
+    }),
+  });
   if (!res.ok) {
     console.warn(`[djobi] ${oracle.name} oracle: schema request failed (${res.status})`);
     // 408/429 are the two 4xx that mean "later", not "no".
@@ -392,21 +487,23 @@ async function loadPatches(
 /** {@link loadPatches} through the cache. A rejected load is forgotten, so the next report retries. */
 function cachedPatches(
   oracle: AtsOracle,
-  url: string,
+  request: SchemaRequest,
   fetchImpl: typeof fetch,
 ): Promise<Patches | null> {
   const cache = schemaCaches.get(fetchImpl) ?? new Map();
   schemaCaches.set(fetchImpl, cache);
 
-  const cached = cache.get(url);
+  // Every Ashby posting shares one URL, so the body is part of the key.
+  const key = `${request.url} ${request.body ?? ''}`;
+  const cached = cache.get(key);
   if (cached && Date.now() - cached.loadedAt < SCHEMA_TTL_MS) return cached.patches;
 
-  const entry = { loadedAt: Date.now(), patches: loadPatches(oracle, url, fetchImpl) };
-  cache.delete(url);
-  cache.set(url, entry);
+  const entry = { loadedAt: Date.now(), patches: loadPatches(oracle, request, fetchImpl) };
+  cache.delete(key);
+  cache.set(key, entry);
   if (cache.size > MAX_CACHED_SCHEMAS) cache.delete(cache.keys().next().value!);
   entry.patches.catch(() => {
-    if (cache.get(url) === entry) cache.delete(url);
+    if (cache.get(key) === entry) cache.delete(key);
   });
   return entry.patches;
 }
@@ -425,7 +522,7 @@ export async function enrichWithApiOracle(
     if (!request) continue;
 
     try {
-      const patches = await cachedPatches(oracle, request.url, fetchImpl);
+      const patches = await cachedPatches(oracle, request, fetchImpl);
       if (!patches) return fields;
 
       const { fields: patched, matched } = applyPatches(fields, patches);

@@ -2,7 +2,8 @@
  * Tells whether the site took a submission. Pressing Submit proves nothing — a form that fails
  * validation looks the same — so this waits for the page to say so.
  *
- * Only words that appear after the submission count ("Thank you for applying"). The form being gone
+ * Only words that appear after the submission count ("Thank you for applying"), or Ashby's own
+ * success message. The form being gone
  * does not: a multi-page form's next page and a way back to the job list look the same. Words can be
  * missed; the panel then asks the candidate.
  */
@@ -17,7 +18,14 @@ const WATCH_MS = 60_000;
 const SETTLE_MS = 250;
 const NOT_SHOWN = 'script, style, noscript, template, [hidden], [aria-hidden="true"]';
 
+/**
+ * Where Ashby puts its success message, whose words each company may write itself. A published class,
+ * for companies to style.
+ */
+const SUCCESS_CONTAINER = '.ashby-application-form-success-container';
+
 function saysReceived(doc: Document): boolean {
+  if (doc.querySelector(SUCCESS_CONTAINER)) return true;
   if (!CONFIRMATION.test(collapseWhitespace(doc.body?.textContent ?? ''))) return false;
   const shown = doc.body.cloneNode(true) as Element;
   for (const part of shown.querySelectorAll(NOT_SHOWN)) part.remove();

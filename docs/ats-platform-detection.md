@@ -6,8 +6,8 @@ Observations are from August 2026, so re-check markup before relying on it.
 
 This is research coverage, not support. Detection is generic: `manifest.ts` injects into every page and
 `content/detect.ts` decides by page shape, because companies serve ATS boards from their own domains.
-Schema lookups (`background/apiDetectors.ts`) exist for Greenhouse, confirmed on a live posting, and for
-SmartRecruiters and Workable, built from documentation and unverified.
+Schema lookups (`background/apiDetectors.ts`) exist for Greenhouse and Ashby, confirmed on live
+postings, and for SmartRecruiters and Workable, built from documentation and unverified.
 
 ---
 
@@ -136,7 +136,7 @@ Submission accepts standard fields (name, email, phone, resume, links, comments)
 company-specific screening questions must be discovered from the rendered form itself. **No
 API-based detection shortcut for custom questions on Lever — DOM scraping is the only option**,
 unlike Greenhouse and the documented or researched API paths for Ashby, SmartRecruiters, and
-Workable. Only Greenhouse's shipped oracle is live-verified.
+Workable. Of the shipped oracles, Greenhouse's and Ashby's are live-verified.
 
 ---
 
@@ -210,25 +210,44 @@ needs live verification against actual iCIMS developer docs with a registered ac
 
 ## Ashby (`jobs.ashbyhq.com`)
 
-**1. Rendering pattern.** Live `curl` of `https://jobs.ashbyhq.com/Ashby` returned a **client-rendered
-SPA shell**: `<div id="root">`, `id="vite-preload"`, `id="csp-nonce"` (Vite-bundled app), **zero
-`<input>` elements** in the raw HTML. **Confirmed directly** that raw fetch gives only the shell,
-matching the task's expectation — DOM widget details (native vs. custom select, required
-signaling, label association, file upload mechanism) are **needs live verification**.
+Observed in a live browser on four companies' postings in December 2026. Two are kept as fixtures in
+`apps/extension/src/content/__fixtures__/`.
 
-**6. APIs — corrected after implementation.** Ashby's documented
-[`jobPosting.info`](https://developers.ashbyhq.com/reference/jobpostinginfo) endpoint does expose an
-**`applicationFormDefinition`** object (`OverlayFormDefinition`) with typed fields, required flags,
-and selectable values. It is not a public candidate-side shortcut, however: it is an authenticated
-employer API requiring Basic Auth and the `jobsRead` permission, so an extension cannot use it.
-Ashby's public board endpoint returns listing data but no application-form schema.
+**1. Rendering pattern.** A client-rendered SPA: the raw HTML has no `<input>`. The overview and the form
+(`/{company}/{posting}/application`) are tabs of one page, and there is no `<form>` element. The posting's
+`JobPosting` structured data is present on both.
 
-A separate source was verified live: Ashby's unauthenticated internal GraphQL endpoint at
-`jobs.ashbyhq.com/api/non-user-graphql` returns `applicationForm.sections[].fieldEntries[]`, including
-the field and entry-level `isRequired`. The working query and response shape are preserved in the
-comments in `apps/extension/src/background/apiDetectors.ts`. It is an internal, undocumented API
-with no compatibility guarantee and requires a POST plus an Ashby host permission. **No Ashby oracle
-currently ships.** This is researched future coverage, not verified product support.
+**2. Field widget patterns.** Each question sits in a `.ashby-application-form-field-entry` or a
+`<fieldset>`.
+
+- Text, email, phone and long text are native inputs.
+- Yes/No is `role="group"` with two `<button aria-pressed>`, plus a hidden checkbox that mirrors them.
+- Single and multiple choice are native radios and checkboxes in a `<fieldset>`, with the question in a
+  `<label>` rather than a `<legend>`.
+- Location is a searchable `role="combobox"` with no `id`. Its results come over the network, spelled out
+  in full: "San Francisco, California, United States".
+- `data-djobi-id` tags survive re-renders while a form is filled.
+
+**3. Required-field signaling.** Native `required` on text inputs and the resume. Location, Yes/No and
+choice questions show it by style only, so it comes from the schema.
+
+**4. Label association.** `<label for>` names the field's path. Text inputs use it as their `id`; the
+location input and choice groups don't, so the label is found by position.
+
+**5. File upload.** Two `react-dropzone` inputs. The first is an unlabeled "Autofill from resume", which
+sends the file for parsing and overwrites answers. The resume question is `#_systemfield_resume`, and an
+employer can make it optional.
+
+**6. APIs.** The documented `jobPosting.info` endpoint needs an employer's key, and the public board
+endpoint has no form. The shipped lookup sends the query Ashby's own page sends, to
+`jobs.ashbyhq.com/api/non-user-graphql`. It needs no login, returns every question with `isRequired` and
+its choices, and includes the survey forms. It is internal and can change without notice; the scanned form
+is then used as it stands.
+
+**7. After submitting.** The page shows `.ashby-application-form-success-container`. Its default text is
+"Your application was successfully submitted", which a company can replace. A refusal shows
+`.ashby-application-form-failure-container`. Both were read from Ashby's published scripts; no application
+was sent.
 
 ---
 
@@ -251,7 +270,7 @@ session — **needs live verification**.
 `GET /postings/{uuid}/configuration` returns a `questions[]` array with `fields[]` entries each
 carrying `type` (`INPUT_TEXT`, `SINGLE_SELECT`, `MULTI_SELECT`, `RADIO`, `CHECKBOX`, `TEXTAREA`,
 `INFORMATION`), `required` (boolean), and `values: [{id, label}]` for choice fields — same shape
-of usefulness as Greenhouse and Ashby's researched schema sources. **A documented detection path
+of usefulness as Greenhouse and Ashby's schema sources. **A documented detection path
 exists**, but since customers can
 fully custom-build their career site (point 1), the API-reported field types won't always
 correspond 1:1 to predictable DOM element `name`/`id` attributes the way Greenhouse's do —
@@ -325,7 +344,6 @@ candidate-facing form fields — DOM scraping only, and needs live verification 
 2. **Lever** — common and DOM-verified. Labels wrap their inputs. No API for custom questions.
 3. **Workday** — common, a pure SPA with no static markup. Needs live verification first.
 4. **iCIMS** — common, a Next.js SPA that may be in an iframe. Needs live verification first.
-5. **Ashby** — the best form schema, but only through the internal endpoint described in
-   `background/apiDetectors.ts`. The most valuable lookup still to build.
+5. **Ashby** — common and verified in a live browser, with a full form schema from an internal endpoint.
 6. **SmartRecruiters / Workable** — both lookups ship unverified.
 7. **BambooHR** — no public schema, and embedded in third-party pages.

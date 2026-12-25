@@ -12,6 +12,9 @@
 import { z } from 'zod';
 import { labelsMatch, uniqueMatch } from './labelMatching.js';
 
+/** Where a choice group's question is cut: text any longer is likelier a page section than a label. */
+export const MAX_LABEL_LENGTH = 300;
+
 /** The categories the content script classifies each form field into. */
 export const FieldCategorySchema: z.ZodEnum<{
   cover_letter_text: 'cover_letter_text';

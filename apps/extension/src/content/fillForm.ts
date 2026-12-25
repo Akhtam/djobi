@@ -1,7 +1,7 @@
 import { containsLabel, labelsMatch, type DetectedField } from '@djobi/shared';
 import { autofillSource } from '../lib/fieldDisposition';
 import type { FillFormResult } from '../lib/messages';
-import { listboxFor, resolveChoice, resolveField } from './detectedFieldDom';
+import { choiceLabel, listboxFor, resolveChoice, resolveField } from './detectedFieldDom';
 import { collapseWhitespace, fieldWrappers, isInstanceOf } from './pageSignals';
 
 /**
@@ -464,7 +464,10 @@ async function fillCombobox(
   }
   const { match } = found;
 
-  const verify = () => comboboxHolds(trigger, value);
+  // As the site words it, which for a place may not be how the answer does. Read before the press,
+  // which unmounts the option.
+  const chosen = choiceLabel(doc, match) || value;
+  const verify = () => comboboxHolds(trigger, chosen);
 
   // Keyboard first on retry (the press already failed); `chooseByKeyboard` declines rather than
   // guessing, so the press remains the fallback.
@@ -650,11 +653,11 @@ async function fillOwnedPage(
   let resumeAttached = false;
 
   if (resumeFile) {
-    // Some ATS platforms render an unlabeled decoy alongside the validated upload. Required wins;
-    // field order is only the tie-break between equally eligible inputs.
-    const isResume = (field: DetectedField) => autofillSource(field.category) === 'resume';
+    // Ashby renders an unlabeled "Autofill from resume" upload ahead of the real one. Required wins,
+    // then labeled; field order only breaks ties.
+    const uploads = fields.filter((field) => autofillSource(field.category) === 'resume');
     const uploadField =
-      fields.find((field) => isResume(field) && field.required) ?? fields.find(isResume);
+      uploads.find((field) => field.required) ?? uploads.find((field) => field.label) ?? uploads[0];
     const input = uploadField ? resolveField<HTMLInputElement>(doc, uploadField) : null;
 
     if (input) {

@@ -2,6 +2,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { detectFields } from './detectFields';
 
 describe('detectFields', () => {
+  it.each([
+    ['Please provide an example or evidence of your exceptional ability.', 'question'],
+    ['Please describe a project you led', 'question'],
+    ['List your publications', 'question'],
+    // Politeness doesn't turn a profile field into a question.
+    ['Please provide your phone number', 'phone'],
+    ['Please list your city and country', 'location'],
+    ['Notice Period', 'unknown'],
+    ['List price', 'unknown'],
+  ])('classifies the text field “%s” as %s', (label, category) => {
+    document.body.innerHTML = `<label for="f">${label}</label><input id="f" type="text" />`;
+    expect(detectFields(document)).toMatchObject([{ category }]);
+  });
+
   afterEach(() => {
     document.body.innerHTML = '';
   });

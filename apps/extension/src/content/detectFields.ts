@@ -1,4 +1,10 @@
-import type { DetectedField, ElementRole, FieldCategory, FieldOption } from '@djobi/shared';
+import {
+  MAX_LABEL_LENGTH,
+  type DetectedField,
+  type ElementRole,
+  type FieldCategory,
+  type FieldOption,
+} from '@djobi/shared';
 import {
   associatedLabels,
   collapseWhitespace,
@@ -233,10 +239,11 @@ function fileFieldSignal(doc: Document, el: Element, signal: string): string {
 }
 
 /**
- * A `?`, or an imperative/question-style opener, marks an unmatched free-text field as a
+ * A `?`, or an imperative/question-style opener ("Please" aside), marks an unmatched free-text field as a
  * free-response question.
  */
-const QUESTION_SHAPE = /\?|^(why|how|what|describe|tell us|explain)\b/i;
+const QUESTION_SHAPE =
+  /\?|^(please\s+)?(why|how|what|describe|tell us|explain|provide|share|list (your|any|all|the))\b/i;
 
 /**
  * A label opening with an auxiliary verb or condition ("Are…", "Do…", "Have…", "If…") is a
@@ -398,9 +405,6 @@ function detectComboboxes(doc: Document, tagger: FieldTagger): DetectedField[] {
   });
 }
 
-/** A signal long enough to be a page section rather than a question label is no signal at all. */
-const MAX_SIGNAL_LENGTH = 300;
-
 /**
  * The question a choice group answers: a `<legend>`, an `aria-labelledby` reference, or a preceding
  * sibling label — only siblings holding no controls, so a neighbour's label isn't taken.
@@ -409,12 +413,12 @@ function groupSignal(doc: Document, container: Element): string {
   const legend = container.querySelector('legend');
   if (legend) {
     const text = labelText(legend);
-    if (text) return text.slice(0, MAX_SIGNAL_LENGTH);
+    if (text) return text.slice(0, MAX_LABEL_LENGTH);
   }
 
   // `getSignal` already ignores generated ids (`GENERATED_ID`).
   const own = getSignal(doc, container);
-  if (own) return own.slice(0, MAX_SIGNAL_LENGTH);
+  if (own) return own.slice(0, MAX_LABEL_LENGTH);
 
   // The question as a plain element rendered just before the choices — either just outside the
   // container, or as its own first child (the shape a group with no grouping element takes).
@@ -439,7 +443,7 @@ function labelishText(candidates: Element[]): string | undefined {
   for (const candidate of candidates) {
     if (candidate.matches(CONTROL_SELECTOR) || candidate.querySelector(CONTROL_SELECTOR)) continue;
     const text = candidate.textContent?.trim();
-    if (text) return text.slice(0, MAX_SIGNAL_LENGTH);
+    if (text) return text.slice(0, MAX_LABEL_LENGTH);
   }
   return undefined;
 }
@@ -512,8 +516,9 @@ function detectChoiceGroups(
 
     for (const choice of choices) {
       claimed.add(choice);
-      if (isInstanceOf(choice, 'HTMLInputElement')) grouped.add(choice);
     }
+    // All of them, chosen or not: one that only mirrors ARIA choices isn't a field either.
+    for (const input of container.querySelectorAll(NATIVE_CHOICE_SELECTOR)) grouped.add(input);
     fields.push(field);
   }
 
@@ -556,6 +561,9 @@ function commonAncestor(elements: Element[]): Element | null {
   return null;
 }
 
+/** The box a captcha writes its own token into, on any site that uses one. */
+const CAPTCHA_RESPONSE = /^(g-recaptcha|h-captcha|cf-turnstile)-response/;
+
 /** Input types that carry no candidate-supplied data, so they're never a {@link DetectedField}. */
 const NON_DATA_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
 
@@ -583,6 +591,7 @@ export function detectFields(doc: Document): DetectedField[] {
     .filter(
       (el) =>
         !NON_DATA_INPUT_TYPES.has(el.type) &&
+        !CAPTCHA_RESPONSE.test(el.name) &&
         !grouped.has(el) &&
         el.getAttribute('role') !== 'combobox' &&
         // A framework's hidden validation mirror isn't a field; `hasRequiredProxy` already took its
