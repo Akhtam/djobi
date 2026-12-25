@@ -32,6 +32,9 @@ const run = pipelineRunFixture({
   ],
 });
 
+/** The question an edit is written back under. */
+const why = { fieldId: 'f-why', question: 'Why us?' };
+
 function runAt(status: PipelineRunState['status']): PipelineRunState {
   return { ...run, status };
 }
@@ -563,7 +566,7 @@ describe('useActiveRun: edits', () => {
     stubChrome();
     const result = await mount();
 
-    act(() => result.current.updateAnswer(run.runId, 'f-why', 'Edited.'));
+    act(() => result.current.updateAnswer(run.runId, { ...why, answer: 'Edited.' }));
     act(() =>
       result.current.edit(run.runId, {
         answers: result.current.run!.answers,
@@ -698,7 +701,7 @@ describe('useActiveRun.updateAnswer', () => {
     const { sendMessage } = stubChrome();
     const result = await mount(runAt('review'));
 
-    act(() => result.current.updateAnswer('run-1', 'f-why', 'A better answer.'));
+    act(() => result.current.updateAnswer('run-1', { ...why, answer: 'A better answer.' }));
 
     expect(result.current.run?.answers).toEqual([
       expect.objectContaining({ fieldId: 'f-why', answer: 'A better answer.' }),
@@ -719,7 +722,9 @@ describe('useActiveRun.updateAnswer', () => {
     const { sendMessage } = stubChrome();
     const result = await mount(runAt('review'));
 
-    act(() => result.current.updateAnswer('a-run-from-another-posting', 'f-why', 'Wrong run.'));
+    act(() =>
+      result.current.updateAnswer('a-run-from-another-posting', { ...why, answer: 'Wrong run.' }),
+    );
 
     expect(result.current.run?.answers[0]!.answer).toBe('Draft answer.');
     expect(callsOfType(sendMessage, 'UPDATE_RUN')).toHaveLength(0);
@@ -729,7 +734,7 @@ describe('useActiveRun.updateAnswer', () => {
     const { sendMessage } = stubChrome();
     const result = await mount(runAt('saving'));
 
-    act(() => result.current.updateAnswer('run-1', 'f-why', 'Too late.'));
+    act(() => result.current.updateAnswer('run-1', { ...why, answer: 'Too late.' }));
 
     expect(result.current.run?.answers[0]!.answer).toBe('Draft answer.');
     expect(callsOfType(sendMessage, 'UPDATE_RUN')).toHaveLength(0);
@@ -743,21 +748,56 @@ describe('useActiveRun.updateAnswer', () => {
     stubChrome();
     const result = await mount(runAt('saved'));
 
-    act(() => result.current.updateAnswer('run-1', 'f-why', 'Edited after saving.'));
+    act(() => result.current.updateAnswer('run-1', { ...why, answer: 'Edited after saving.' }));
 
     await waitFor(() => expect(result.current.status).toBe('filled'));
     expect((await getPipelineRun(1))?.answers[0]!.answer).toBe('Edited after saving.');
   });
 
-  it('leaves a run whose answers it does not recognize untouched', async () => {
+  it('adds an answer to a question the run had none for', async () => {
+    stubChrome();
+    const result = await mount(runAt('review'));
+    const added = { fieldId: 'f-notice', question: 'Notice period?', answer: 'Two weeks' };
+
+    act(() => result.current.updateAnswer('run-1', added));
+
+    expect(result.current.run?.answers).toHaveLength(3);
+    expect(result.current.run?.answers[2]).toEqual({ ...added, sourceStoryIds: [] });
+  });
+
+  it('tells apart two questions under one field id, as the pages of one form can have', async () => {
     stubChrome();
     const result = await mount(runAt('review'));
 
-    act(() => result.current.updateAnswer('run-1', 'f-not-on-this-form', 'Nowhere to go.'));
+    act(() =>
+      result.current.updateAnswer('run-1', {
+        fieldId: 'f-why',
+        question: 'Notice period?',
+        answer: 'Two weeks',
+      }),
+    );
 
-    expect(result.current.run?.answers.map((answer) => answer.answer)).toEqual([
+    expect(result.current.run?.answers.map(({ answer }) => answer)).toEqual([
       'Draft answer.',
       'Soon.',
+      'Two weeks',
+    ]);
+  });
+
+  it('keeps what was typed since, when an answer arrives from a request begun earlier', async () => {
+    stubChrome();
+    const result = await mount(runAt('review'));
+    const { updateAnswer } = result.current;
+
+    act(() => result.current.updateAnswer('run-1', { ...why, answer: 'Typed meanwhile.' }));
+    act(() =>
+      updateAnswer('run-1', { fieldId: 'f-new', question: 'New?', answer: 'Drafted late.' }),
+    );
+
+    expect(result.current.run?.answers.map(({ answer }) => answer)).toEqual([
+      'Typed meanwhile.',
+      'Soon.',
+      'Drafted late.',
     ]);
   });
 });

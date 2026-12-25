@@ -8,6 +8,9 @@ export type PipelineStatus =
   | 'analyzing'
   | 'analyze-error'
   | 'duplicate'
+  | 'analyzed'
+  | 'tailoring'
+  | 'tailor-error'
   | 'review'
   | 'filling'
   | 'fill-error'
@@ -18,7 +21,7 @@ export type PipelineStatus =
 // Excludes panel-local bootstrap states ('loading', 'no-profile', 'ready'); a null run means ready.
 
 /** The step a command starts — the unit a failure is reported against. */
-export type RunStep = 'analysis' | 'fill' | 'save';
+export type RunStep = 'analysis' | 'tailor' | 'fill' | 'save';
 
 /** What one status says about the run; each fact is independent, so all are stated per row. */
 interface StatusFacts {
@@ -26,7 +29,7 @@ interface StatusFacts {
    * A step is in flight. The run is the extension's until it lands, not the candidate's to act on.
    */
   busy: boolean;
-  /** The Analysis Step produced something: there is a resume, answers and a form to review. */
+  /** The Tailor Step produced something: there is a resume, answers and a form to review. */
   reviewable: boolean;
   /** The Fill Step has completed at least once, so there is an outcome to report and to save. */
   filled: boolean;
@@ -47,6 +50,16 @@ const FACTS: Record<PipelineStatus, StatusFacts> = {
   },
   // Not an error — the run did exactly what it should have, and stopped before spending anything.
   duplicate: { busy: false, reviewable: false, filled: false, recorded: false, editable: true },
+  // The job is known and nothing has been spent on it: go on, save it for later, or leave it.
+  analyzed: { busy: false, reviewable: false, filled: false, recorded: false, editable: true },
+  tailoring: { busy: true, reviewable: false, filled: false, recorded: false, editable: true },
+  'tailor-error': {
+    busy: false,
+    reviewable: false,
+    filled: false,
+    recorded: false,
+    editable: true,
+  },
   review: { busy: false, reviewable: true, filled: false, recorded: false, editable: true },
   filling: { busy: true, reviewable: true, filled: false, recorded: false, editable: true },
   'fill-error': { busy: false, reviewable: true, filled: false, recorded: false, editable: true },
@@ -64,7 +77,7 @@ export function isBusy(status: PipelineStatus | null): boolean {
   return status !== null && FACTS[status].busy;
 }
 
-/** There is an analysis to show: the resume, the answers and the detected form. */
+/** There is something to review: the resume, the answers and the detected form. */
 export function canReview(status: PipelineStatus | null): boolean {
   return status !== null && FACTS[status].reviewable;
 }
@@ -80,6 +93,16 @@ export function hasFilled(status: PipelineStatus | null): boolean {
  */
 export function hasUnsavedFill(status: PipelineStatus | null): boolean {
   return status !== null && FACTS[status].filled && !FACTS[status].recorded;
+}
+
+/** Tailoring needs an extracted job and happens once per analysis; edits come after it. */
+export function canTailor(status: PipelineStatus | null): boolean {
+  return status === 'analyzed' || status === 'tailor-error';
+}
+
+/** Not reviewable yet, so the attempt can still be called off without touching the page. */
+export function isPreparing(status: PipelineStatus | null): boolean {
+  return status !== null && !FACTS[status].reviewable;
 }
 
 /** Fill may start only from an idle run whose analysis remains reviewable. */
@@ -104,6 +127,7 @@ export function hasRecordedFill(status: PipelineStatus | null): boolean {
 
 const START_RULES: Record<RunStep, (status: PipelineStatus | null) => boolean> = {
   analysis: () => true,
+  tailor: canTailor,
   fill: canFill,
   save: canSave,
 };
@@ -112,7 +136,8 @@ const START_RULES: Record<RunStep, (status: PipelineStatus | null) => boolean> =
  * Whether `step` may start from `status` — the whole transition policy.
  *
  * - **Analysis**: from anywhere; it mints a new run.
- * - **Fill**: needs an analysis and an idle run (no fill/save in flight). Re-filling from `filled`
+ * - **Tailor**: needs an extracted job that has no resume yet.
+ * - **Fill**: needs a Tailored Resume and an idle run (no fill/save in flight). Re-filling from `filled`
  *   or `saved` is allowed; saves update the same record.
  * - **Save**: needs an unrecorded fill and an idle run.
  */
@@ -130,7 +155,8 @@ export function startableFrom(step: RunStep): readonly PipelineStatus[] {
 
 /** Each step's running and failure statuses, named once. */
 export const STEP_STATUS = {
-  analysis: { running: 'analyzing', succeeded: 'review', failed: 'analyze-error' },
+  analysis: { running: 'analyzing', succeeded: 'analyzed', failed: 'analyze-error' },
+  tailor: { running: 'tailoring', succeeded: 'review', failed: 'tailor-error' },
   fill: { running: 'filling', succeeded: 'filled', failed: 'fill-error' },
   save: { running: 'saving', succeeded: 'saved', failed: 'save-error' },
 } as const satisfies Record<
@@ -138,6 +164,6 @@ export const STEP_STATUS = {
   Readonly<{
     running: PipelineStatus;
     succeeded: PipelineStatus;
-    failed: 'analyze-error' | 'fill-error' | 'save-error';
+    failed: 'analyze-error' | 'tailor-error' | 'fill-error' | 'save-error';
   }>
 >;

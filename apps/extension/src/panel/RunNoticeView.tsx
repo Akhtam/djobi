@@ -67,11 +67,36 @@ export function RunNoticeView({
       );
 
     case 'analyze-failed':
+      if (notice.slot === 'inline') {
+        return (
+          <div className="inline-error" role="alert">
+            <div className="inline-error-body">
+              <p>The new analysis didn't finish. This is your previous result.</p>
+              <p>{failureReason(notice.reason, 'analysis')}</p>
+            </div>
+            <button type="button" className="btn-secondary" onClick={() => onAction(notice.action)}>
+              Try again
+            </button>
+          </div>
+        );
+      }
       return (
         <div className="state error" role="alert">
           <span className="state-icon error">⚠️</span>
           <p>Something went wrong analyzing this job posting.</p>
           <p>{failureReason(notice.reason, 'analysis')}</p>
+          <button type="button" className="btn-secondary" onClick={() => onAction(notice.action)}>
+            Try again
+          </button>
+        </div>
+      );
+
+    case 'tailor-failed':
+      return (
+        <div className="state error" role="alert">
+          <span className="state-icon error">⚠️</span>
+          <p>Something went wrong tailoring your resume for this job.</p>
+          <p>{failureReason(notice.reason, 'tailor')}</p>
           <button type="button" className="btn-secondary" onClick={() => onAction(notice.action)}>
             Try again
           </button>

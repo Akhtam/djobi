@@ -569,7 +569,7 @@ const NON_DATA_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'im
  *   an attribute `MutationObserver` on the same document (`detect.ts` filters for this).
  * - **Return order is `[native…, comboboxes…, groups…]`**, not document order.
  * - **Ids are stable across scans** while the element lives; a page-supplied `id` wins, and
- *   remounted React widgets regenerate theirs (`matchAnswerToField` falls back to labels).
+ *   remounted React widgets regenerate theirs (`findAnswerForField` falls back to labels).
  * - **`options: undefined`** means choices unknown (listbox mounts on open); `[]` means none.
  * - **`required` depends partly on `label`**; `label` may be `''`.
  * - Superlinear cost — run on a settled DOM, not per keystroke.

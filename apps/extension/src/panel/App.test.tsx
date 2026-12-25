@@ -2,12 +2,13 @@
  * The panel shell: Profile bootstrap, the tab switch, and the question-card hand-off to the Ask
  * Tab. Each flow is tested in its own module.
  */
+import type { Profile } from '@djobi/shared';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HttpError } from '../lib/callBackend';
 import { App } from './App';
 import {
-  clickAnalyze,
+  analyzeAndTailor,
   jobPageData,
   panelClient,
   panelRawClient,
@@ -156,7 +157,7 @@ describe('panel App', () => {
     await stubChrome({ tabUrl: 'https://boards.greenhouse.io/acme/jobs/1', profile, jobPageData });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Log' }));
@@ -186,7 +187,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Refine with AI' }));
@@ -219,7 +220,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     fireEvent.click(screen.getByRole('button', { name: 'Fill form' }));
 
@@ -240,7 +241,7 @@ describe('panel App', () => {
     });
 
     render(<App client={panelClient()} />);
-    await clickAnalyze();
+    await analyzeAndTailor();
     await screen.findByRole('button', { name: 'Fill form' });
     expect(screen.getByText('Ready to fill')).toBeInTheDocument();
 
@@ -252,5 +253,53 @@ describe('panel App', () => {
 
     act(() => resolveFill());
     expect(await screen.findByText('Done')).toBeInTheDocument();
+  });
+
+  describe('when the profile changed on another page', () => {
+    const JOB_URL = 'https://boards.greenhouse.io/acme/jobs/1';
+
+    it('clears the no-profile screen once there is one', async () => {
+      const options = { tabUrl: JOB_URL, profile: null as Profile | null };
+      await stubChrome(options);
+      render(<App client={panelClient()} />);
+      await screen.findByText(/Set up your profile/);
+      options.profile = profile;
+      fireEvent.focus(window);
+      expect(await screen.findByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+    });
+
+    it('clears the signed-out screen after signing in, also on a tab switch', async () => {
+      const { activate } = await stubChrome({
+        tabUrl: JOB_URL,
+        profile,
+        profileFailures: [new HttpError('http', '/profile', 'GET /profile failed', 401), null],
+      });
+      render(<App client={panelRawClient()} />);
+      await screen.findByText(/You're not signed in/);
+      act(() => activate(1));
+      expect(await screen.findByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+      expect(screen.queryByText(/You're not signed in/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the profile it has when the check fails', async () => {
+      await stubChrome({ tabUrl: JOB_URL, profile, profileFailures: [null, 'down'] });
+      render(<App client={panelClient()} />);
+      await screen.findByRole('button', { name: 'Analyze' });
+      await act(async () => void fireEvent.focus(window));
+      expect(screen.getByRole('button', { name: 'Analyze' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('puts the profile away when signing out', async () => {
+    await stubChrome({
+      tabUrl: null,
+      profile,
+      profileFailures: [null, new HttpError('http', '/profile', 'GET /profile failed', 401)],
+    });
+    render(<App client={panelRawClient()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await screen.findByText(/You're not signed in/);
+    expect(screen.queryByRole('button', { name: 'Analyze' })).not.toBeInTheDocument();
   });
 });

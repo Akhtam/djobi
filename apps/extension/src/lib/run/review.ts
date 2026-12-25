@@ -31,12 +31,13 @@ export interface StatusPill {
 /**
  * The recovery a Run Notice offers, as an identifier (not a callback) so `reviewOf` stays pure.
  */
-export type RunNoticeAction = 'analyze-anyway' | 'retry-analysis' | 'retry-fill' | 'retry-save';
+export type RunNoticeAction =
+  'analyze-anyway' | 'retry-analysis' | 'retry-tailor' | 'retry-fill' | 'retry-save';
 
 /**
  * One **Run Notice** — something a run must tell the candidate; never stored (unlike an
  * Application's Note). Each member carries only what its copy interpolates; the wording lives in
- * `panel/AutofillTab.tsx`.
+ * `panel/RunNoticeView.tsx`.
  *
  * `slot`: `'outcome'` reports how the run went, above the review; `'inline'` reports a failed step
  * to retry, beside the answers.
@@ -51,9 +52,17 @@ export type RunNotice =
     }
   | {
       kind: 'analyze-failed';
-      slot: 'outcome';
+      /** `inline` when an earlier result for the same job was given back and is still shown. */
+      slot: 'outcome' | 'inline';
       tone: 'error';
       action: 'retry-analysis';
+      reason: RunFailureKind;
+    }
+  | {
+      kind: 'tailor-failed';
+      slot: 'outcome';
+      tone: 'error';
+      action: 'retry-tailor';
       reason: RunFailureKind;
     }
   | { kind: 'fill-unverified'; slot: 'outcome'; tone: 'error' }
@@ -137,6 +146,15 @@ function readingOf(
       return { pill: { label: 'Analyzing…', tone: 'busy' }, canReview: reviewable, outcome: null };
 
     case 'analyze-error':
+      return { pill: { label: 'Error', tone: 'error' }, canReview: reviewable, outcome: null };
+
+    case 'analyzed':
+      return { pill: { label: 'Analyzed', tone: 'success' }, canReview: reviewable, outcome: null };
+
+    case 'tailoring':
+      return { pill: { label: 'Tailoring…', tone: 'busy' }, canReview: reviewable, outcome: null };
+
+    case 'tailor-error':
       return { pill: { label: 'Error', tone: 'error' }, canReview: reviewable, outcome: null };
 
     // Not an error — the run did exactly what it should have. The pill says what happened; the
@@ -250,13 +268,30 @@ function noticesFor(
     ];
   }
 
+  if (status === 'tailor-error') {
+    return [
+      { kind: 'tailor-failed', slot: 'outcome', tone: 'error', action: 'retry-tailor', reason },
+    ];
+  }
+
   if (status === 'fill-error') {
     return [{ kind: 'fill-failed', slot: 'inline', tone: 'error', action: 'retry-fill', reason }];
   }
 
-  if (!outcome) return [];
-
   const notices: RunNotice[] = [];
+
+  // A re-analysis that failed gave this result back; only the failure's step still says so.
+  if (canReview(status) && failure?.step === 'analysis') {
+    notices.push({
+      kind: 'analyze-failed',
+      slot: 'inline',
+      tone: 'error',
+      action: 'retry-analysis',
+      reason,
+    });
+  }
+
+  if (!outcome) return notices;
 
   // Saving supersedes only `fill-complete`; unresolved required fields still need the candidate.
   if (!(status === 'saved' && outcome === 'complete')) notices.push(outcomeNotice(run, outcome));

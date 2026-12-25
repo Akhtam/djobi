@@ -2,7 +2,8 @@
  * When a tab's record is dropped. Two independent questions, answered by two Chrome events:
  *
  * - **Is this still the same job?** (`tabs.onUpdated`, any URL change) A different posting clears
- *   everything; the same posting keeps the run, the Job Context and its detected form.
+ *   everything; the same posting keeps the run, the Job Context and its detected form. A
+ *   submission waiting for confirmation is kept either way: the confirmation is on the next page.
  * - **Is this still the same document?** (`webNavigation.onCommitted`) A new document invalidates
  *   the frames it replaced. An in-page route change (`pushState`, `#apply`) doesn't fire this: its
  *   form is still on the page, and dropping it would leave Analyze with no questions.
@@ -32,7 +33,7 @@ export async function handleTabNavigation(tabId: number, nextUrl: string): Promi
       Object.keys(frames).length === Object.keys(state.frames).length &&
       jobContext === state.jobContext &&
       run === state.run;
-    if (!unchanged) await write(tabId, { frames, jobContext, run });
+    if (!unchanged) await write(tabId, { ...state, frames, jobContext, run });
   });
 }
 

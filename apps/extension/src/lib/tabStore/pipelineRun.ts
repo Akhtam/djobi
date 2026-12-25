@@ -7,12 +7,15 @@ import type { TailoredResume } from '@djobi/shared';
 import {
   canEditRun,
   hasRecordedFill,
+  isPreparing,
   panelEditsOf,
   STEP_STATUS,
+  type PipelineFailure,
   type PipelineRunState,
   type PipelineStatus,
   type RunFailureKind,
 } from '../run';
+import { jobKeyForUrl } from '../jobContext';
 import {
   allTabIds,
   read,
@@ -38,26 +41,96 @@ export async function getPipelineRun(tabId: number): Promise<PipelineRunState | 
   return (await read(tabId)).run;
 }
 
-export async function setPipelineRun(tabId: number, run: PipelineRunState): Promise<void> {
+/** Puts a new run in the tab's slot, built from the one it replaces. */
+export async function replacePipelineRun<Run extends PipelineRunState>(
+  tabId: number,
+  seed: (replaced: PipelineRunState | null) => Run,
+): Promise<Run> {
   return withTabLock(tabId, async () => {
     const state = await read(tabId);
+    const run = seed(state.run);
     await write(tabId, { ...state, run });
+    return run;
   });
 }
 
+export async function setPipelineRun(tabId: number, run: PipelineRunState): Promise<void> {
+  await replacePipelineRun(tabId, () => run);
+}
+
+/** The fields to change, or how to work them out from the run as it is when the write happens. */
+export type RunPatch =
+  | Partial<Omit<PipelineRunState, 'runId'>>
+  | ((run: PipelineRunState) => Partial<Omit<PipelineRunState, 'runId'>>);
+
 /**
  * Merges `patch` onto the tab's run only if `runId` still matches, so completions from before a
- * navigation or re-analysis change nothing.
+ * navigation or re-analysis change nothing. Fields the candidate edits need the function form: a
+ * value worked out earlier would undo what they typed since.
  */
 export async function patchPipelineRun(
   tabId: number,
   expectedRunId: string,
-  patch: Partial<Omit<PipelineRunState, 'runId'>>,
+  patch: RunPatch,
 ): Promise<boolean> {
   return withTabLock(tabId, async () => {
     const state = await read(tabId);
     if (!state.run || state.run.runId !== expectedRunId) return false;
-    await write(tabId, { ...state, run: { ...state.run, ...patch } });
+    const changes = typeof patch === 'function' ? patch(state.run) : patch;
+    await write(tabId, { ...state, run: { ...state.run, ...changes } });
+    return true;
+  });
+}
+
+/** The run a failed or cancelled attempt gives back, with what the candidate typed meanwhile. */
+function givenBack(run: PipelineRunState): PipelineRunState | null {
+  return run.previous && { ...run.previous, jobDescription: run.jobDescription };
+}
+
+/** Records that run `runId`'s analysis failed: on the run it gives back, else on itself. */
+export async function failAnalysis(
+  tabId: number,
+  runId: string,
+  failure: PipelineFailure,
+): Promise<void> {
+  await withTabLock(tabId, async () => {
+    const state = await read(tabId);
+    if (state.run?.runId !== runId) return;
+    const run = givenBack(state.run) ?? {
+      ...state.run,
+      status: STEP_STATUS.analysis.failed,
+    };
+    await write(tabId, { ...state, run: { ...run, failure } });
+  });
+}
+
+/**
+ * Takes back an attempt that is not reviewable yet. Tailoring goes back to the analysis it started
+ * from; anything earlier goes back to the previous run of the same job, or to none at all, with
+ * the description kept as the tab's Job Context. Returns whether there was such an attempt.
+ */
+export async function abandonPreparation(tabId: number, runId: string): Promise<boolean> {
+  return withTabLock(tabId, async () => {
+    const state = await read(tabId);
+    const { run } = state;
+    if (run?.runId !== runId || !isPreparing(run.status)) return false;
+
+    if (run.status === STEP_STATUS.tailor.running) {
+      await write(tabId, { ...state, run: { ...run, status: STEP_STATUS.analysis.succeeded } });
+      return true;
+    }
+
+    const jobKey = jobKeyForUrl(run.tabUrl);
+    const jobContext =
+      jobKey && run.tabUrl && run.jobDescription.trim()
+        ? {
+            jobKey,
+            sourceUrl: run.tabUrl,
+            jobDescription: run.jobDescription,
+            source: state.jobContext?.source ?? ('manual' as const),
+          }
+        : state.jobContext;
+    await write(tabId, { ...state, jobContext, run: givenBack(run) });
     return true;
   });
 }
@@ -132,6 +205,7 @@ export async function transitionPipelineRun(
  */
 const INTERRUPTED: Record<keyof typeof STEP_STATUS, RunFailureKind> = {
   analysis: 'temporary',
+  tailor: 'temporary',
   fill: 'temporary',
   save: 'temporary',
 };
@@ -150,12 +224,11 @@ export async function recoverInterruptedPipelineRuns(): Promise<void> {
 
   await Promise.all(
     tabIds.flatMap((tabId) =>
-      steps.map(([step, { running, failed }]) =>
-        transitionPipelineRun(tabId, [running], {
-          status: failed,
-          failure: { step, kind: INTERRUPTED[step] },
-        }),
-      ),
+      steps.map(async ([step, { running, failed }]) => {
+        const failure = { step, kind: INTERRUPTED[step] };
+        const run = await transitionPipelineRun(tabId, [running], { status: failed, failure });
+        if (run && step === 'analysis') await failAnalysis(tabId, run.runId, failure);
+      }),
     ),
   );
 }

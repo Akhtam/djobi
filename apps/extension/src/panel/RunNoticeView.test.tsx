@@ -177,6 +177,44 @@ describe('RunNoticeView', () => {
     expect(onAction).toHaveBeenCalledWith('retry-save');
   });
 
+  it('says the previous result is still here when a re-analysis failed beside it', () => {
+    const onAction = vi.fn();
+    render(
+      <RunNoticeView
+        notice={{
+          kind: 'analyze-failed',
+          slot: 'inline',
+          tone: 'error',
+          action: 'retry-analysis',
+          reason: 'temporary',
+        }}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('This is your previous result');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onAction).toHaveBeenCalledWith('retry-analysis');
+  });
+
+  it('says it was the tailoring that failed, not the reading of the posting', () => {
+    const onAction = vi.fn();
+    render(
+      <RunNoticeView
+        notice={{
+          kind: 'tailor-failed',
+          slot: 'outcome',
+          tone: 'error',
+          action: 'retry-tailor',
+          reason: 'invalid-model-output',
+        }}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('tailoring your resume');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onAction).toHaveBeenCalledWith('retry-tailor');
+  });
+
   it('sends a signed-out candidate to the options page rather than reporting a generic failure', () => {
     render(
       <RunNoticeView

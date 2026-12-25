@@ -14,7 +14,9 @@ export function formatAppliedDate(createdAt: string): string {
  * dashboard's `STAGE_LABELS`; a test asserts every stage is covered.
  */
 const STAGE_LABELS: Record<ApplicationStage, string> = {
+  saved: 'Saved',
   applied: 'Applied',
+  no_reply: 'No reply',
   rejected_ats: 'Rejected (ATS)',
   phone_screen: 'Phone screen',
   onsite: 'Onsite',

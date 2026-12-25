@@ -34,6 +34,7 @@ describe('content script', () => {
     loaded?.stopReporting();
     loaded = null;
     document.body.innerHTML = '';
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -424,7 +425,7 @@ describe('content script', () => {
 
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
-        payload: { type: 'REPORT_SUBMISSION', runId: 'run-1' },
+        payload: { type: 'REPORT_SUBMISSION', runId: 'run-1', answers: [] },
       }),
       expect.any(Function),
     );
@@ -464,7 +465,12 @@ describe('content script', () => {
 
     expect(
       listener(
-        { type: 'SHOW_SAVED_TOAST', company: 'Acme', roleTitle: 'Senior Engineer' },
+        {
+          type: 'SHOW_SAVED_TOAST',
+          company: 'Acme',
+          roleTitle: 'Senior Engineer',
+          state: 'applied',
+        },
         {},
         vi.fn(),
       ),
@@ -642,6 +648,93 @@ describe('content script', () => {
       showPage(true);
 
       expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('after a submission', () => {
+    const FORM = `<form><label>Why us? <textarea id="why"></textarea></label><input type="file" /><button type="submit">Submit</button></form>`;
+    const whyField = {
+      id: 'f-why',
+      label: 'Why us?',
+      inputType: 'textarea',
+      selector: '#why',
+      category: 'question',
+      required: false,
+      elementRole: 'native',
+    };
+
+    /** Loads the script on `html`, returning how to send it a command and what it reported. */
+    async function onPage(html: string) {
+      document.body.innerHTML = html;
+      let listener!: (message: unknown, sender: unknown, reply: (r: unknown) => void) => void;
+      const sendMessage = vi.fn();
+      vi.stubGlobal('chrome', {
+        runtime: {
+          sendMessage,
+          onMessage: { addListener: (fn: typeof listener) => (listener = fn) },
+        },
+      });
+      await loadContentScript();
+      const reports = (type: string) =>
+        sendMessage.mock.calls.map(([sent]) => sent.payload).filter((sent) => sent.type === type);
+      const fill = async (runId?: string) => {
+        const reply = vi.fn();
+        const values = { 'f-why': 'Drafted.' };
+        listener({ type: 'FILL_FORM', runId, fields: [whyField], values }, {}, reply);
+        await vi.waitFor(() => expect(reply).toHaveBeenCalled());
+      };
+      const submit = () =>
+        document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true }));
+      return { reports, fill, submit };
+    }
+
+    it('reports what the candidate changed on the page by hand', async () => {
+      const page = await onPage(FORM);
+      await page.fill('run-1');
+      document.querySelector('textarea')!.value = 'Reworded by hand.';
+      page.submit();
+      expect(page.reports('REPORT_SUBMISSION')).toMatchObject([
+        { runId: 'run-1', answers: [{ question: 'Why us?', answer: 'Reworded by hand.' }] },
+      ]);
+    });
+
+    it('reports a second attempt, but not the two events of one press', async () => {
+      const page = await onPage(FORM);
+      await page.fill('run-1');
+      vi.useFakeTimers();
+      page.submit();
+      page.submit();
+      expect(page.reports('REPORT_SUBMISSION')).toHaveLength(1);
+      vi.advanceTimersByTime(1_000);
+      page.submit();
+      expect(page.reports('REPORT_SUBMISSION')).toHaveLength(2);
+      vi.useRealTimers();
+    });
+
+    it('reports the confirmation, whether in place of the form or on the next page', async () => {
+      const page = await onPage(FORM);
+      await page.fill('run-1');
+      page.submit();
+      document.body.innerHTML = '<h1>Thank you for applying</h1>';
+      await vi.waitFor(() => expect(page.reports('REPORT_CONFIRMATION')).toHaveLength(1));
+
+      loaded!.stopReporting();
+      vi.resetModules();
+      sessionStorage.setItem('djobi-submitted-at', String(Date.now()));
+      const next = await onPage('<h1>Thank you for applying</h1>');
+      expect(next.reports('REPORT_CONFIRMATION')).toHaveLength(1);
+    });
+
+    it('reads no page for a confirmation unless a form was just submitted', async () => {
+      const page = await onPage('<h1>Thank you for applying</h1>');
+      expect(page.reports('REPORT_CONFIRMATION')).toEqual([]);
+    });
+
+    it('does not watch a form that Quick Fill filled', async () => {
+      const page = await onPage(FORM);
+      await page.fill();
+      page.submit();
+      expect(page.reports('REPORT_SUBMISSION')).toEqual([]);
     });
   });
 });

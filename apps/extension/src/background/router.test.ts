@@ -7,6 +7,9 @@ import { handleTypedMessage } from './router';
 import { pipelineRunFixture, profile } from '../lib/testFixtures';
 
 const {
+  mockPipeline,
+  mockSubmission,
+  mockRunQuickFill,
   mockEnrichWithApiOracle,
   mockRunAnalysis,
   mockRunFill,
@@ -14,6 +17,13 @@ const {
   /** Stands in for the real adapter, which the router names as its default `deps`. */
   productionDeps,
 } = vi.hoisted(() => ({
+  mockPipeline: { cancelRun: vi.fn(), runSaveForLater: vi.fn(), runTailor: vi.fn() },
+  mockSubmission: {
+    recordSubmission: vi.fn(),
+    confirmSubmission: vi.fn(),
+    dismissSubmission: vi.fn(),
+  },
+  mockRunQuickFill: vi.fn(),
   mockEnrichWithApiOracle: vi.fn(),
   mockRunAnalysis: vi.fn(),
   mockRunFill: vi.fn(),
@@ -26,7 +36,10 @@ const {
 }));
 
 vi.mock('./apiDetectors', () => ({ enrichWithApiOracle: mockEnrichWithApiOracle }));
+vi.mock('./submission', () => mockSubmission);
+vi.mock('./quickFill', () => ({ runQuickFill: mockRunQuickFill }));
 vi.mock('./applicationPipeline', () => ({
+  ...mockPipeline,
   productionDeps,
   runAnalysis: mockRunAnalysis,
   runFill: mockRunFill,
@@ -59,6 +72,7 @@ describe('handleTypedMessage', () => {
     });
     mockEnrichWithApiOracle.mockReset();
     mockEnrichWithApiOracle.mockResolvedValue([]);
+    for (const mock of Object.values(mockSubmission)) mock.mockReset();
     mockRunAnalysis.mockReset();
     mockRunAnalysis.mockResolvedValue(undefined);
     mockRunFill.mockReset();
@@ -195,7 +209,6 @@ describe('handleTypedMessage', () => {
         type: 'START_ANALYSIS',
         tabId: 7,
         tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
-        profile,
         jobDescription: 'Senior Engineer at Acme...',
       },
       {} as chrome.runtime.MessageSender,
@@ -204,7 +217,6 @@ describe('handleTypedMessage', () => {
     expect(mockRunAnalysis).toHaveBeenCalledWith(
       7,
       'https://boards.greenhouse.io/acme/jobs/1',
-      profile,
       'Senior Engineer at Acme...',
       productionDeps,
       undefined,
@@ -218,7 +230,6 @@ describe('handleTypedMessage', () => {
         type: 'START_ANALYSIS',
         tabId: 7,
         tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
-        profile,
         jobDescription: 'Senior Engineer at Acme...',
         force: true,
       },
@@ -228,7 +239,6 @@ describe('handleTypedMessage', () => {
     expect(mockRunAnalysis).toHaveBeenCalledWith(
       7,
       'https://boards.greenhouse.io/acme/jobs/1',
-      profile,
       'Senior Engineer at Acme...',
       productionDeps,
       true,
@@ -289,24 +299,48 @@ describe('handleTypedMessage', () => {
     await expect(returned).resolves.toEqual({ claimed: false, reason: 'busy' });
   });
 
-  it('saves the application when the page reports the candidate submitting a form we filled', async () => {
-    const returned = handleTypedMessage({ type: 'REPORT_SUBMISSION', runId: 'run-1' }, {
-      tab: { id: 7 },
-    } as chrome.runtime.MessageSender);
+  describe('what the page reports about a submission', () => {
+    const page = { tab: { id: 7 } } as chrome.runtime.MessageSender;
+    const submission = { type: 'REPORT_SUBMISSION' as const, runId: 'run-1', answers: [] };
 
-    // The same Save Step the panel's Save button runs, named with the run the fill belonged to —
-    // a submission arriving after a re-analysis must not save the newer run's posting.
-    expect(mockRunSaveApplication).toHaveBeenCalledWith(7, productionDeps, 'run-1');
-    await expect(returned).resolves.toBeUndefined();
+    it('goes to the tab it came from', async () => {
+      await handleTypedMessage(submission, page);
+      expect(mockSubmission.recordSubmission).toHaveBeenCalledWith(7, submission, productionDeps);
+      await handleTypedMessage({ type: 'REPORT_CONFIRMATION' }, page);
+      expect(mockSubmission.confirmSubmission).toHaveBeenCalledWith(7, 'page', productionDeps);
+    });
+
+    it('goes nowhere without a tab', async () => {
+      const nowhere = {} as chrome.runtime.MessageSender;
+      await handleTypedMessage(submission, nowhere);
+      await handleTypedMessage({ type: 'REPORT_CONFIRMATION' }, nowhere);
+      expect(mockSubmission.recordSubmission).not.toHaveBeenCalled();
+      expect(mockSubmission.confirmSubmission).not.toHaveBeenCalled();
+    });
+
+    it('is settled by the candidate either way', async () => {
+      const resolve = (submitted: boolean) =>
+        handleTypedMessage(
+          { type: 'RESOLVE_SUBMISSION', tabId: 7, submitted },
+          {} as chrome.runtime.MessageSender,
+        );
+      await resolve(true);
+      expect(mockSubmission.confirmSubmission).toHaveBeenCalledWith(7, 'candidate', productionDeps);
+      await resolve(false);
+      expect(mockSubmission.dismissSubmission).toHaveBeenCalledWith(7);
+    });
   });
 
-  it('ignores a submission report from a sender with no tab, since there is no run to save', async () => {
-    await handleTypedMessage(
-      { type: 'REPORT_SUBMISSION', runId: 'run-1' },
-      {} as chrome.runtime.MessageSender,
-    );
-
-    expect(mockRunSaveApplication).not.toHaveBeenCalled();
+  it('answers the panel with what Save for later and Quick Fill came to', async () => {
+    const panel = {} as chrome.runtime.MessageSender;
+    mockPipeline.runSaveForLater.mockResolvedValue(true);
+    mockRunQuickFill.mockResolvedValue({ status: 'busy' });
+    await expect(
+      handleTypedMessage({ type: 'SAVE_FOR_LATER', tabId: 7, runId: 'run-1', profile }, panel),
+    ).resolves.toEqual({ saved: true });
+    await expect(
+      handleTypedMessage({ type: 'QUICK_FILL', tabId: 7, profile }, panel),
+    ).resolves.toEqual({ status: 'busy' });
   });
 
   it('resolves with a refusal, logged locally, when the step rejects before the claim is decided', async () => {
@@ -341,7 +375,6 @@ describe('handleTypedMessage', () => {
         type: 'START_ANALYSIS',
         tabId: 7,
         tabUrl: 'https://boards.greenhouse.io/acme/jobs/1',
-        profile,
         jobDescription: 'Senior Engineer at Acme...',
       },
       sender,
@@ -358,7 +391,7 @@ describe('handleTypedMessage', () => {
       deps,
     );
 
-    expect(mockRunAnalysis.mock.calls[0]![4]!).toBe(deps);
+    expect(mockRunAnalysis.mock.calls[0]![3]!).toBe(deps);
     expect(mockRunFill).toHaveBeenCalledWith(7, profile, deps, 'run-1', expect.any(Function));
     expect(mockRunSaveApplication).toHaveBeenCalledWith(7, deps, 'run-1', expect.any(Function));
   });

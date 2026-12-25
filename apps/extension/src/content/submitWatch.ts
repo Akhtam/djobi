@@ -1,6 +1,6 @@
 /**
  * Watches a form this extension just filled for the candidate's own submit, so the application is
- * saved even if the panel is closed. **Armed only by a completed fill**, never by detection —
+ * recorded even if the panel is closed. **Armed only by a completed fill**, never by detection —
  * writing an Application shouldn't rest on the detection heuristic.
  */
 import { collapseWhitespace, getSignal } from './pageSignals';

@@ -20,15 +20,14 @@ import {
   STEP_STATUS,
 } from '../lib/run';
 import {
+  failAnalysis,
   getPipelineRun,
   patchPipelineRun,
-  setPipelineRun,
+  replacePipelineRun,
   transitionPipelineRun,
+  type RunPatch,
 } from '../lib/tabStore/pipelineRun';
 import { pipelineFailure } from './pipelineFailure';
-
-/** A patch a step returns to be checkpointed onto the run it claimed. */
-type RunPatch = Partial<Omit<PipelineRunState, 'runId'>>;
 
 /**
  * How a step takes the tab's run: `'replace'` mints a new run over whatever was there (Analysis
@@ -40,11 +39,11 @@ export type ClaimSpec<Run extends PipelineRunState> =
       mode: 'replace';
       /** Aborted by a later claim on the same tab. */
       cancellation: 'supersede';
-      /** The run to write, given the identity this claim minted. */
-      seed: (runId: string) => PipelineRunState & Run;
+      /** The run to write, given the identity this claim minted and the run it replaces. */
+      seed: (runId: string, replaced: PipelineRunState | null) => PipelineRunState & Run;
     }
   | {
-      step: 'fill' | 'save';
+      step: 'tailor' | 'fill' | 'save';
       mode: 'transition';
       cancellation: 'supersede' | 'none';
       /** The run the panel meant; a late-delivered command must not claim a newer job's run. */
@@ -106,6 +105,11 @@ function enter(tabId: number, cancellable: boolean): { seq: number; controller: 
   return { seq, controller };
 }
 
+/** Aborts whatever cancellable work this tab has in flight. The caller settles the run. */
+export function abortLiveSteps(tabId: number): void {
+  supersedeOlder(tabId, Infinity);
+}
+
 /** Aborts every older cancellable step on this tab. Called only once this claim has won the run. */
 function supersedeOlder(tabId: number, seq: number): void {
   const tab = operations.get(tabId);
@@ -150,10 +154,9 @@ export async function withRunClaim<Run extends PipelineRunState>(
   try {
     let run: Run | null;
     if (spec.mode === 'replace') {
-      runId = crypto.randomUUID();
-      const seeded = spec.seed(runId);
-      await setPipelineRun(tabId, seeded);
-      run = seeded;
+      const minted = crypto.randomUUID();
+      runId = minted;
+      run = await replacePipelineRun(tabId, (replaced) => spec.seed(minted, replaced));
     } else {
       const claimed = await transitionPipelineRun(
         tabId,
@@ -221,10 +224,9 @@ async function checkpointFailure(
   error: unknown,
 ): Promise<void> {
   try {
-    await patchPipelineRun(tabId, runId, {
-      status: STEP_STATUS[failure.step].failed,
-      failure,
-    });
+    if (failure.step === 'analysis') await failAnalysis(tabId, runId, failure);
+    else
+      await patchPipelineRun(tabId, runId, { status: STEP_STATUS[failure.step].failed, failure });
   } catch (checkpointError) {
     throw new AggregateError(
       [error, checkpointError],

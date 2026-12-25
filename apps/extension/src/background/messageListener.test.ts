@@ -124,12 +124,12 @@ describe('typedMessageListener', () => {
     { type: 'CHECK_RUN', tabId: 7 },
     {
       protocol: 'djobi/typed-message',
-      version: 2,
+      version: 1,
       payload: { type: 'CHECK_RUN', tabId: 7 },
     },
     {
       protocol: 'djobi/typed-message',
-      version: 1,
+      version: 2,
       payload: { type: 'START_FILL', tabId: 7 },
     },
   ])('acknowledges, logs once, and drops malformed input %#', (input) => {

@@ -1,7 +1,7 @@
 import type { DetectedField, Profile } from '@djobi/shared';
 import { autofillSource, valueForCategory } from '../lib/fieldDisposition';
 import type { FillFormResult } from '../lib/messages';
-import { answersFor, type AnalyzedRun, type FillOutcome, type PipelineRunState } from '../lib/run';
+import { answersFor, type FillOutcome, type PipelineRunState } from '../lib/run';
 import { mergeRescan } from './detectedFields';
 
 /**
@@ -31,7 +31,7 @@ export function asksForResume(fields: DetectedField[]): boolean {
  * before the form rendered).
  */
 export function planFill(
-  run: AnalyzedRun,
+  run: Pick<PipelineRunState, 'jobPageData' | 'answers'>,
   scanned: DetectedField[] | null,
   profile: Profile,
 ): FillPlan {
@@ -44,15 +44,16 @@ export function planFill(
   // fill agree.
   const drafted = answersFor(run);
 
-  // Questions that mounted after analysis have no answer; they're left blank (and listed in
-  // `unresolvedRequiredFields` if required) rather than blocking the fill.
+  // A question without an answer is left blank (and listed in `unresolvedRequiredFields` if
+  // required) rather than blocking the fill.
   const values: Record<string, string> = {};
   for (const field of fields) {
     // Every category's disposition is stated in `lib/fieldDisposition.ts`.
     switch (autofillSource(field.category)) {
       case 'question': {
         const answer = drafted.valueFor(field);
-        if (answer !== undefined) values[field.id] = answer;
+        // Blank means the candidate wants nothing written, not that the box should be emptied.
+        if (answer?.trim()) values[field.id] = answer;
         break;
       }
       case 'profile': {

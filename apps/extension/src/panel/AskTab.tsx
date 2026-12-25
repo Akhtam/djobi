@@ -14,6 +14,7 @@
 import type { JobInfo, Profile } from '@djobi/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { BackendClient } from '../lib/backendClient';
+import type { AnswerEdit } from './useActiveRun';
 import { useAskThread, type AskSeed, type Turn } from './useAskThread';
 
 export type { AskSeed } from './useAskThread';
@@ -38,7 +39,7 @@ export function AskTab({
    * Writes an answer back onto the run's question card (still editable there). `runId` travels with
    * it, so a write-back racing a tab switch can't land on another run.
    */
-  onUseAnswer: (runId: string, fieldId: string, answer: string) => void;
+  onUseAnswer: (runId: string, answer: AnswerEdit) => void;
 }) {
   const thread = useAskThread(client, profile, jobInfo, seed);
   const { subject, turns, pending, error } = thread;
@@ -157,7 +158,11 @@ export function AskTab({
                         type="button"
                         className="btn-secondary"
                         onClick={() =>
-                          onUseAnswer(refining.runId, refining.fieldId, turn.revisedAnswer!)
+                          onUseAnswer(refining.runId, {
+                            fieldId: refining.fieldId,
+                            question: subject!.question,
+                            answer: turn.revisedAnswer!,
+                          })
                         }
                       >
                         Use this answer

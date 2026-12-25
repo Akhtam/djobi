@@ -175,7 +175,6 @@ describe('typed-message protocol', () => {
       type: 'START_ANALYSIS',
       tabId: 1,
       tabUrl: 'https://example.com/jobs/1',
-      profile,
       jobDescription: 'Senior Engineer',
     },
     { type: 'START_FILL', tabId: 1, profile, expectedRunId: 'run-1' },
@@ -194,7 +193,17 @@ describe('typed-message protocol', () => {
       source: 'manual',
     },
     { type: 'CHECK_RUN', tabId: 1 },
-    { type: 'REPORT_SUBMISSION', runId: 'run-1' },
+    {
+      type: 'REPORT_SUBMISSION',
+      runId: 'run-1',
+      answers: [{ fieldId: 'f-why', question: 'Why us?', answer: 'Because.' }],
+    },
+    { type: 'REPORT_CONFIRMATION' },
+    { type: 'RESOLVE_SUBMISSION', tabId: 1, submitted: true },
+    { type: 'START_TAILOR', tabId: 1, profile, expectedRunId: 'run-1' },
+    { type: 'CANCEL_RUN', tabId: 1, runId: 'run-1' },
+    { type: 'SAVE_FOR_LATER', tabId: 1, runId: 'run-1', profile },
+    { type: 'QUICK_FILL', tabId: 1, profile },
   ];
 
   it.each(messages)('parses $type from the versioned envelope', (message) => {

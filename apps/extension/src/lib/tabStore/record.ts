@@ -34,19 +34,43 @@ export interface DetectedFrame {
   pageUrl?: string | undefined;
 }
 
+/** A submission nothing has confirmed yet. Behaviour: `tabStore/submission.ts`. */
+export interface PendingSubmission {
+  /** The run that filled the submitted form. */
+  runId: string;
+  /** `null` until its save has landed. */
+  applicationId: string | null;
+  company: string;
+  roleTitle: string;
+  /** When Submit was pressed (epoch ms). */
+  at: number;
+  /** Known to have gone out; the Application's Stage is still to be changed. */
+  confirmed: boolean;
+  /** Changing the Stage failed, so the candidate is asked again. */
+  failed: boolean;
+}
+
 interface TabState {
   /** Keyed by frame id (stringified — this round-trips through JSON). */
   frames: Record<string, DetectedFrame>;
   /** Editable posting text retained across same-job routes, even before Analysis starts. */
   jobContext: JobContext | null;
   run: PipelineRunState | null;
+  submission: PendingSubmission | null;
 }
 
 type StoredPipelineFailure = { step: RunStep; kind?: unknown; message?: unknown };
 
 type StoredPipelineRun = Omit<
   PipelineRunState,
-  'fillOutcome' | 'runId' | 'coverage' | 'failure'
+  | 'fillOutcome'
+  | 'runId'
+  | 'coverage'
+  | 'failure'
+  | 'previous'
+  | 'saveKey'
+  | 'sentResume'
+  | 'applicationStage'
 > & {
   /** Absent on runs written before asynchronous updates were scoped to one run. */
   runId?: string;
@@ -56,15 +80,21 @@ type StoredPipelineRun = Omit<
   coverage?: KeywordCoverage[];
   /** Message-only failures were written before the run-domain taxonomy existed. */
   failure?: StoredPipelineFailure | null;
+  /** Absent on runs written before a run kept the one it replaces, or what it sent. */
+  previous?: PipelineRunState | null;
+  saveKey?: string;
+  sentResume?: PipelineRunState['sentResume'];
+  applicationStage?: PipelineRunState['applicationStage'];
 };
 
-type StoredTabState = Omit<TabState, 'jobContext' | 'run'> & {
+type StoredTabState = Omit<TabState, 'jobContext' | 'run' | 'submission'> & {
   /** Absent in entries written before retained Job Description drafts existed. */
   jobContext?: JobContext | null;
+  submission?: PendingSubmission | null;
   run: StoredPipelineRun | null;
 };
 
-const EMPTY: TabState = { frames: {}, jobContext: null, run: null };
+const EMPTY: TabState = { frames: {}, jobContext: null, run: null, submission: null };
 
 function storageKey(tabId: number): string {
   return `tab:${tabId}`;
@@ -84,6 +114,7 @@ export async function read(tabId: number): Promise<TabState> {
   return {
     ...state,
     jobContext: state.jobContext ?? null,
+    submission: state.submission ?? null,
     frames: Object.fromEntries(
       Object.entries(state.frames ?? {}).map(([frameId, frame]) => [
         frameId,
@@ -100,6 +131,11 @@ export async function read(tabId: number): Promise<TabState> {
           unresolvedRequiredFields: parseDetectedFields(state.run.unresolvedRequiredFields),
           // Older builds didn't measure coverage; empty reads as "not measured".
           coverage: state.run.coverage ?? [],
+          previous: state.run.previous ?? null,
+          saveKey: state.run.saveKey ?? state.run.runId ?? `legacy:${tabId}`,
+          sentResume: state.run.sentResume ?? null,
+          applicationStage:
+            state.run.applicationStage ?? (state.run.applicationId ? 'applied' : null),
           failure: state.run.failure
             ? {
                 step: state.run.failure.step,
@@ -119,7 +155,8 @@ export async function read(tabId: number): Promise<TabState> {
 
 /** Stores a tab's entry; one with nothing left in it is removed rather than kept empty. */
 export async function write(tabId: number, state: TabState): Promise<void> {
-  if (!state.run && !state.jobContext && Object.keys(state.frames).length === 0) {
+  const { run, jobContext, submission, frames } = state;
+  if (!run && !jobContext && !submission && Object.keys(frames).length === 0) {
     await chrome.storage.session.remove(storageKey(tabId));
     return;
   }
@@ -173,7 +210,11 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 function pageStateOf(state: TabState | undefined): object {
-  return { frames: state?.frames ?? {}, jobContext: state?.jobContext ?? null };
+  return {
+    frames: state?.frames ?? {},
+    jobContext: state?.jobContext ?? null,
+    submission: state?.submission ?? null,
+  };
 }
 
 /**

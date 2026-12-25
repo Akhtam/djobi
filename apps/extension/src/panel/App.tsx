@@ -92,7 +92,10 @@ export function App({ client }: { client: BackendClient }) {
     that merely expired already takes.
   */
   function handleSignOut() {
-    void client.signOut().then(loadProfile);
+    void client.signOut().then(() => {
+      setProfile(null);
+      loadProfile();
+    });
   }
 
   useEffect(() => {
@@ -104,6 +107,38 @@ export function App({ client }: { client: BackendClient }) {
     // Profile bootstrap runs once; retries are explicit user actions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The Profile is edited on another page (the options page, the dashboard), so coming back here is
+  // when it may have changed. Silent: what is on screen stays unless there is something newer, which
+  // is also how the signed-out and no-profile screens clear by themselves.
+  useEffect(() => {
+    if (!profileLoaded) return;
+
+    function refreshProfile() {
+      if (document.visibilityState === 'hidden') return;
+      const requestToken = ++profileRequestRef.current;
+      void client.getProfile().then(
+        (fresh) => {
+          if (requestToken !== profileRequestRef.current) return;
+          setProfile((current) =>
+            JSON.stringify(current) === JSON.stringify(fresh) ? current : fresh,
+          );
+          setProfileError(null);
+        },
+        // What is loaded still works, and a screen already naming a problem keeps naming it.
+        () => undefined,
+      );
+    }
+
+    window.addEventListener('focus', refreshProfile);
+    document.addEventListener('visibilitychange', refreshProfile);
+    chrome.tabs.onActivated.addListener(refreshProfile);
+    return () => {
+      window.removeEventListener('focus', refreshProfile);
+      document.removeEventListener('visibilitychange', refreshProfile);
+      chrome.tabs.onActivated.removeListener(refreshProfile);
+    };
+  }, [client, profileLoaded]);
 
   /**
    * Hands one drafted answer to the Ask Tab. The Autofill Tab decides which answers qualify
@@ -265,6 +300,7 @@ export function App({ client }: { client: BackendClient }) {
             profile={profile}
             activeRun={activeRun}
             onRefineAnswer={refineAnswer}
+            onProfileSaved={setProfile}
             hidden={tab !== 'autofill'}
           />
         </>

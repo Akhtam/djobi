@@ -253,7 +253,7 @@ function activateChoice(el: HTMLElement, mode: FillMode): void {
  * Whether a choice reads as selected: `checked`, `aria-checked` or `aria-pressed`. An ignored click
  * changes none, so this is a real check.
  */
-function isChosen(el: HTMLElement): boolean {
+export function isChosen(el: HTMLElement): boolean {
   if (isInstanceOf(el, 'HTMLInputElement')) return el.checked;
   return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true';
 }

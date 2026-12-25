@@ -1,5 +1,5 @@
 /**
- * The Application Pipeline: the Analysis, Fill and explicit Save Steps.
+ * The Application Pipeline: the Analysis, Tailor, Fill and Save Steps.
  *
  * Runs in the service worker so a step survives the panel closing. Each step returns the patch it
  * checkpoints into `lib/tabStore/pipelineRun.ts` (the one place the run's shape lives); the panel
@@ -7,27 +7,54 @@
  */
 import {
   autofillApplicationPayload,
+  failureMessage,
   findDuplicate,
   keywordCoverage,
+  labelsMatch,
+  manualApplicationPayload,
+  ResumeProfileSchema,
   resumeFileName,
   splitPreparedQuestions,
 } from '@djobi/shared';
-import type { JobInfo, Profile, QuestionAnswer } from '@djobi/shared';
+import type {
+  DetectedField,
+  PendingQuestion,
+  Profile,
+  QuestionAnswer,
+  ResolvedQuestion,
+} from '@djobi/shared';
 import { frameForFill, snapshotForRun } from './detectedFields';
 import { asksForResume, fillReport, planFill } from './fillPlan';
 import { httpBackendClient, type BackendClient } from '../lib/backendClient';
 import { autofillSource } from '../lib/fieldDisposition';
 import { STEP_STATUS } from '../lib/run';
-import type { ClaimResult, JobPageData, ShowSavedToastCommandMessage } from '../lib/messages';
+import type {
+  ClaimResult,
+  JobPageData,
+  SavedState,
+  ShowSavedToastCommandMessage,
+} from '../lib/messages';
 import { chromePageClient, notifyPage, type PageClient } from '../lib/pageClient';
 import type { DetectedFrameRef } from '../lib/tabStore/detectedPage';
 import {
   type AnalyzedRun,
-  type DuplicateApplication,
+  type ExtractedRun,
   type PipelineRunState,
+  answersFor,
   asAnalyzedRun,
+  asExtractedRun,
+  canReview,
+  isBusy,
 } from '../lib/run';
-import { withRunClaim, type RunClaim } from './runClaim';
+import { isSameJobUrl } from '../lib/jobContext';
+import {
+  abandonPreparation,
+  getPipelineRun,
+  patchPipelineRun,
+  type RunPatch,
+} from '../lib/tabStore/pipelineRun';
+import { updateSubmission } from '../lib/tabStore/submission';
+import { abortLiveSteps, withRunClaim, type RunClaim } from './runClaim';
 import { showSavedBadge } from './saveBadge';
 
 /**
@@ -42,11 +69,14 @@ export interface DetectedFieldsPort {
 /** The backend routes the Application Pipeline calls, and only those. */
 export type PipelineBackend = Pick<
   BackendClient,
-  | 'analyzeApplication'
+  | 'extractJob'
+  | 'tailorResume'
+  | 'answerQuestions'
   | 'renderResumePdf'
   | 'getProfile'
   | 'saveApplication'
   | 'updateApplication'
+  | 'setApplicationStage'
   | 'findApplicationDuplicates'
 >;
 
@@ -71,7 +101,8 @@ export interface PipelineDeps {
  * badge isn't the page and neither call awaits a reply.
  */
 export interface SaveNotice {
-  announce(tabId: number, job: { company: string; roleTitle: string }): void;
+  /** `unconfirmed`: Submit was pressed, but nothing shows the site accepted it. */
+  announce(tabId: number, job: { company: string; roleTitle: string }, state: SavedState): void;
 }
 
 /** The production detection adapter: the tab's real Detected Fields. */
@@ -82,12 +113,13 @@ export const productionDetection: DetectedFieldsPort = { snapshotForRun, frameFo
  * are fire-and-forget and never reject into the Save Step.
  */
 export const productionSaveNotice: SaveNotice = {
-  announce(tabId, job) {
-    void showSavedBadge(tabId);
+  announce(tabId, job, state) {
+    void showSavedBadge(tabId, state);
     const message: ShowSavedToastCommandMessage = {
       type: 'SHOW_SAVED_TOAST',
       company: job.company,
       roleTitle: job.roleTitle,
+      state,
     };
     notifyPage(tabId, message);
   },
@@ -101,41 +133,74 @@ export const productionDeps: PipelineDeps = {
   saveNotice: productionSaveNotice,
 };
 
-type AnalysisResult = Pick<
-  PipelineRunState,
-  'status' | 'tailoredResume' | 'answers' | 'coverage'
-> & { jobInfo: JobInfo };
+/**
+ * The stored Profile, or the panel's copy when it can't be read. The panel stays open for hours, so
+ * its copy may predate an edit made on the options page or dashboard.
+ */
+export async function currentProfile(deps: PipelineDeps, panelCopy: Profile): Promise<Profile> {
+  return (await deps.backend.getProfile().catch(() => null)) ?? panelCopy;
+}
+
+/** `answer` as a Question Answer drawn from the Profile's prepared answers, not from a story. */
+function preparedAnswer({ fieldId, question, answer }: ResolvedQuestion): QuestionAnswer {
+  return { fieldId, question, answer, sourceStoryIds: [] };
+}
+
+/** `fields`' questions as asked of the Profile or the model. */
+function questionsIn(fields: DetectedField[]): PendingQuestion[] {
+  return (
+    fields
+      .filter((field) => autofillSource(field.category) === 'question')
+      // Only labels cross to the backend; answers come back as one of them, and `fillForm.ts`
+      // matches against this same `field.options` to find the element.
+      .map((field) => ({
+        fieldId: field.id,
+        question: field.label,
+        options: field.options?.map((option) => option.label),
+      }))
+  );
+}
+
+/** The answers the Profile alone gives to `fields`' questions. */
+export function answersFromProfile(profile: Profile, fields: DetectedField[]): QuestionAnswer[] {
+  return splitPreparedQuestions(profile, questionsIn(fields)).resolved.map(preparedAnswer);
+}
 
 /**
- * The Analysis Step: one `POST /analyze` round trip for Job Info, Tailored Resume and Question
- * Answers. Question selection, the prepared-answer split, page answer order and Keyword Coverage
- * stay here — they need Detected Fields or the full Profile, which the backend doesn't receive.
+ * The form as the page holds it now, from the frame that reported it. If navigation destroyed that
+ * frame, only this read-only scan is retried as a broadcast — never the fill itself, since clicks
+ * and uploads aren't idempotent. `scanned` is `null` when nothing answers.
  */
-async function analysisStep(
-  jobDescription: string,
-  jobPageData: JobPageData,
-  profile: Profile,
+export async function scanForm(
+  tabId: number,
   deps: PipelineDeps,
-  signal: AbortSignal,
-): Promise<AnalysisResult> {
-  const questions = jobPageData.fields
-    .filter((field) => autofillSource(field.category) === 'question')
-    // Only labels cross to the backend; answers come back as one of them, and `fillForm.ts` matches
-    // against this same `field.options` to find the element.
-    .map((field) => ({
-      fieldId: field.id,
-      question: field.label,
-      options: field.options?.map((option) => option.label),
-    }));
+): Promise<{ frameId: number | undefined; scanned: DetectedField[] | null }> {
+  const frameId = (await deps.detection.frameForFill(tabId))?.frameId;
+  const scan = await deps.page.scan(tabId, frameId);
+  if (scan || frameId === undefined) return { frameId, scanned: scan?.fields ?? null };
+  return { frameId: undefined, scanned: (await deps.page.scan(tabId))?.fields ?? null };
+}
+
+/**
+ * The Tailor Step: the Tailored Resume and the Question Answers for an extracted job, side by side.
+ * Question selection, the prepared-answer split, page order and Keyword Coverage stay here — they
+ * need Detected Fields or the full Profile, which the backend doesn't receive.
+ */
+async function tailorStep(
+  { run, signal }: RunClaim<ExtractedRun>,
+  profile: Profile,
+  jobPageData: JobPageData,
+  deps: PipelineDeps,
+): Promise<Partial<PipelineRunState>> {
+  const { jobInfo } = run;
+  const questions = questionsIn(jobPageData.fields);
 
   // Anything the profile already answers is settled here, not by the model. A question the profile
   // knows but can't map onto this form's wording still goes to the model, carrying the fact.
   const { resolved, forModel } = splitPreparedQuestions(profile, questions);
 
-  // Only required questions are worth a model call. Profile-answered questions are kept whichever
-  // half of the split they fell into: `resolved` never reaches the model, and `knownAnswer` ones
-  // are settled locally by `answerQuestions` — dropping them would only leave answered questions
-  // blank.
+  // Only required questions are worth an unasked model call; the panel offers the rest one by one.
+  // `knownAnswer` ones are settled by the backend without a draft, so they always go.
   const requiredFieldIds = new Set(
     jobPageData.fields.filter((field) => field.required).map((field) => field.id),
   );
@@ -143,62 +208,49 @@ async function analysisStep(
     (question) => question.knownAnswer !== undefined || requiredFieldIds.has(question.fieldId),
   );
 
-  // `toDraft` may be empty; the backend then answers `[]` without a model call.
-  const {
-    jobInfo,
-    tailoredResume,
-    answers: drafted,
-  } = await deps.backend.analyzeApplication(jobDescription, profile, toDraft, signal);
-
-  const prepared: QuestionAnswer[] = resolved.map((question) => ({
-    fieldId: question.fieldId,
-    question: question.question,
-    answer: question.answer,
-    // No story was drawn on: this came from the profile's prepared answers, not from the model.
-    sourceStoryIds: [],
-  }));
+  const [tailoredResume, drafted] = await Promise.all([
+    deps.backend.tailorResume(profile, jobInfo, signal),
+    toDraft.length > 0 ? deps.backend.answerQuestions(profile, jobInfo, toDraft, signal) : [],
+  ]);
 
   // Back into the page's own field order, so the panel's review list reads down the form rather
   // than showing every prepared answer first.
   const answerByFieldId = new Map(
-    [...prepared, ...drafted].map((answer) => [answer.fieldId, answer]),
+    [...resolved.map(preparedAnswer), ...drafted].map((answer) => [answer.fieldId, answer]),
   );
   const answers = questions
     .map((question) => answerByFieldId.get(question.fieldId))
     .filter((answer): answer is QuestionAnswer => answer !== undefined);
 
-  // Measured here and checkpointed with the run, so a restored run shows the report for the resume
-  // it actually produced. Pure; no backend call.
-  const coverage = keywordCoverage(tailoredResume, jobInfo, profile);
-
-  return { status: STEP_STATUS.analysis.succeeded, jobInfo, tailoredResume, answers, coverage };
+  return {
+    status: STEP_STATUS.tailor.succeeded,
+    tailoredResume,
+    answers,
+    // Measured here and checkpointed with the run, so a restored run shows the report for the
+    // resume it actually produced.
+    coverage: keywordCoverage(tailoredResume, jobInfo, profile),
+    failure: null,
+    // Reviewable now, so there is nothing to go back to.
+    previous: null,
+  };
 }
 
 /**
  * The Fill Step for an analyzed run. Takes the claim because the identity gates below are only
- * correct where this step places them; {@link AnalyzedRun} encodes the Analysis-finished
- * precondition.
+ * correct where this step places them; {@link AnalyzedRun} encodes the precondition of having a
+ * Tailored Resume.
  */
 async function fillStep(
   claim: RunClaim<AnalyzedRun>,
-  profile: Profile,
+  panelProfile: Profile,
   tabId: number,
   deps: PipelineDeps,
-): Promise<Pick<
-  PipelineRunState,
-  | 'status'
-  | 'unresolvedRequiredFields'
-  | 'filledFieldCount'
-  | 'fillOutcome'
-  | 'jobPageData'
-  | 'failure'
-> | null> {
+): Promise<RunPatch | null> {
   const { run, signal } = claim;
   const { jobPageData, tailoredResume } = run;
+  const profile = await currentProfile(deps, panelProfile);
 
-  // Rescan the frame that reported the form (so we fill what's there now); if navigation destroyed
-  // it, retry only this read-only scan as a broadcast — never the fill itself, since clicks and
-  // uploads aren't idempotent. The run's own detection is the fallback when nothing answers.
+  // Rescan, so we fill what's there now; the run's own detection is the fallback.
   //
   // When the analyzed form already asked for a resume, render it alongside the scan (it's the
   // slowest request here). Its own controller, linked to the step's signal, aborts it if the run is
@@ -213,20 +265,18 @@ async function fillStep(
     : undefined;
   early?.catch(() => {});
 
-  let frameId: number | undefined;
-  let scanned: Awaited<ReturnType<typeof deps.page.scan>>;
-  try {
-    frameId = (await deps.detection.frameForFill(tabId))?.frameId;
-    scanned = await deps.page.scan(tabId, frameId);
-    if (frameId !== undefined && scanned === null) {
-      frameId = undefined;
-      scanned = await deps.page.scan(tabId);
-    }
-  } catch (error) {
+  const { frameId, scanned } = await scanForm(tabId, deps).catch((error: unknown) => {
     abortEarly();
     throw error;
-  }
-  const plan = planFill(run, scanned?.fields ?? null, profile);
+  });
+  // A later page of the form asks questions the Tailor Step never saw. The Profile may know them.
+  // An answer the candidate cleared stays cleared.
+  const found = answersFromProfile(profile, answersFor(run).unanswered(scanned ?? [])).filter(
+    ({ question }) => !run.answers.some((answer) => labelsMatch(answer.question, question)),
+  );
+  const answers = [...run.answers, ...found];
+
+  const plan = planFill({ ...run, answers }, scanned, profile);
   const { fields, values, needsResume } = plan;
 
   // Rendering and filling can outlive a navigation or replacement analysis. Re-check after the
@@ -269,30 +319,51 @@ async function fillStep(
 
   // The re-scan is checkpointed back onto the run so the panel reports what was actually filled —
   // `unresolvedRequiredFields` above is derived from these fields, and the panel lists them.
-  return {
+  return (current) => ({
     status: STEP_STATUS.fill.succeeded,
     unresolvedRequiredFields,
     filledFieldCount,
     fillOutcome,
     jobPageData: { ...jobPageData, fields },
     failure: null,
-  };
+    // Added to the answers as they are now: the candidate may have edited them during the fill.
+    answers: [
+      ...current.answers,
+      ...found.filter(
+        ({ question }) => !current.answers.some((answer) => answer.question === question),
+      ),
+    ],
+    // Without an answer from the page the file may have landed, so it counts as sent. A later page
+    // that takes no resume doesn't unsend the one before it.
+    sentResume:
+      resume && (filled?.resumeAttached ?? true)
+        ? { profile: ResumeProfileSchema.parse(profile), tailoredResume }
+        : current.sentResume,
+  });
 }
 
 /**
  * Saves the current filled snapshot: creates it once, then replaces it on later saves.
  *
+ * `stage` is what the save says about the job: `applied` when the candidate says so, `saved` while
+ * a submission is unconfirmed. An existing Application only ever moves from `saved` to `applied`.
+ *
  * `cancellation: 'none'`: aborting an in-flight write can't tell whether the row landed, so a
  * superseding run lets it finish (its checkpoint is dropped by run identity). The create sends
- * `run.runId` as the idempotency key, so a retried first save lands on the same row, edits included; later saves go
- * through `updateApplication`, which is idempotent.
+ * `run.saveKey` as the idempotency key, so a retried first save lands on the same row, edits
+ * included; later saves go through `updateApplication`, which is idempotent.
+ *
+ * Resolves with the Application's id, or `null` when nothing was saved — the run may be gone by
+ * then, if the page it was for navigated away.
  */
 export async function runSaveApplication(
   tabId: number,
   deps: PipelineDeps = productionDeps,
   expectedRunId?: string,
   onClaimed?: (outcome: ClaimResult) => void,
-): Promise<void> {
+  stage: 'saved' | 'applied' = 'applied',
+): Promise<string | null> {
+  let savedId: string | null = null;
   await withRunClaim(
     tabId,
     {
@@ -309,33 +380,103 @@ export async function runSaveApplication(
       const profile = await deps.backend.getProfile().catch(() => null);
       const payload = autofillApplicationPayload(run, profile);
 
-      const application = run.applicationId
-        ? await deps.backend.updateApplication(run.applicationId, payload)
-        : await deps.backend.saveApplication(payload, run.runId);
+      let applicationStage = run.applicationStage ?? stage;
+      let id = run.applicationId;
+      if (id) {
+        await deps.backend.updateApplication(id, payload);
+        if (applicationStage === 'saved' && stage === 'applied') {
+          await deps.backend.setApplicationStage(id, 'applied', 'saved');
+          applicationStage = 'applied';
+        }
+      } else {
+        ({ id } = await deps.backend.saveApplication({ ...payload, stage }, run.saveKey));
+      }
+      savedId = id;
 
       // After the write, and only on the path where it succeeded: the badge and the toast are a
       // report of a row that exists. `run.jobInfo` is present because `asAnalyzedRun` narrowed it.
-      deps.saveNotice?.announce(tabId, {
-        company: run.jobInfo.company,
-        roleTitle: run.jobInfo.roleTitle,
-      });
+      const { company, roleTitle } = run.jobInfo;
+      const recorded = applicationStage === 'applied' ? 'applied' : 'unconfirmed';
+      deps.saveNotice?.announce(tabId, { company, roleTitle }, recorded);
+      // The candidate said they applied, so there is nothing left to confirm.
+      if (applicationStage === 'applied')
+        await updateSubmission(tabId, (submission) =>
+          submission.runId === run.runId || submission.applicationId === id ? null : submission,
+        );
 
-      return { status: STEP_STATUS.save.succeeded, applicationId: application.id, failure: null };
+      return {
+        status: STEP_STATUS.save.succeeded,
+        applicationId: id,
+        applicationStage,
+        failure: null,
+      };
     },
   );
+  return savedId;
 }
 
 /**
- * Starts a run: analyzes the candidate-reviewed `jobDescription` (the only posting input — the page
- * is consulted only for its form) and drafts everything the Fill Step will write.
+ * Records run `runId`'s job in the `saved` Stage, before anything is tailored for it. The run then
+ * applies onto that record. Resolves with whether the job is on file.
+ */
+export async function runSaveForLater(
+  tabId: number,
+  runId: string,
+  panelProfile: Profile,
+  deps: PipelineDeps = productionDeps,
+): Promise<boolean> {
+  const run = asExtractedRun(await getPipelineRun(tabId));
+  if (run?.runId !== runId) return false;
+  if (run.applicationId) return true;
+
+  try {
+    const { jobInfo } = run;
+    const payload = manualApplicationPayload(await currentProfile(deps, panelProfile), {
+      jobUrl: run.tabUrl ?? '',
+      jobDescription: run.analyzedJobDescription,
+      jobInfo,
+      company: jobInfo.company,
+      roleTitle: jobInfo.roleTitle,
+    });
+    const { id } = await deps.backend.saveApplication(
+      { ...payload, source: 'autofill', stage: 'saved' },
+      run.saveKey,
+    );
+    await patchPipelineRun(tabId, runId, { applicationId: id, applicationStage: 'saved' });
+    return true;
+  } catch (error) {
+    console.error(`[djobi] could not save the job for later: ${failureMessage(error)}`);
+    return false;
+  }
+}
+
+/** What a new run takes over from the run it replaces, when both are about the same job. */
+function inheritedFrom(
+  replaced: PipelineRunState | null,
+  tabUrl: string | null,
+): Partial<Pick<PipelineRunState, 'applicationId' | 'applicationStage' | 'saveKey' | 'previous'>> {
+  if (!replaced || !isSameJobUrl(replaced.tabUrl, tabUrl)) return {};
+  const { applicationId, applicationStage, saveKey } = replaced;
+
+  // A step in flight on it is superseded, so it comes back in the state that step started from.
+  const settled = isBusy(replaced.status)
+    ? { ...replaced, status: replaced.fillOutcome ? ('filled' as const) : ('review' as const) }
+    : replaced;
+  const previous = canReview(replaced.status) ? { ...settled, previous: null } : replaced.previous;
+  return { applicationId, applicationStage, saveKey, previous };
+}
+
+/**
+ * The Analysis Step: reads the candidate-reviewed `jobDescription` (the only posting input) into
+ * Job Info, for the candidate to judge the fit before anything is written for the job.
  *
- * Unless `force` is set, a posting already saved ends the run at `duplicate` before any LLM call.
- * The guard lives here because Analyze, Re-analyze and Try again all funnel through this function.
+ * Unless `force` is set, a posting already applied to ends the run at `duplicate` before any LLM
+ * call. The guard lives here because Analyze, Re-analyze and Try again all funnel through this
+ * function. A job only saved for later isn't a duplicate: the run carries on with that record.
  */
 export async function runAnalysis(
   tabId: number,
   tabUrl: string | null,
-  profile: Profile,
   jobDescription: string,
   deps: PipelineDeps = productionDeps,
   force = false,
@@ -350,7 +491,7 @@ export async function runAnalysis(
       cancellation: 'supersede',
       // The only step that mints a run identity; every later completion is scoped to it, so a new
       // Analyze or a navigation supersedes it safely.
-      seed: (runId) => ({
+      seed: (runId, replaced) => ({
         runId,
         status: STEP_STATUS.analysis.running,
         tabUrl,
@@ -365,33 +506,74 @@ export async function runAnalysis(
         filledFieldCount: 0,
         fillOutcome: null,
         applicationId: null,
+        applicationStage: null,
+        saveKey: runId,
+        sentResume: null,
         failure: null,
         duplicateOf: null,
+        previous: null,
+        ...inheritedFrom(replaced, tabUrl),
       }),
+    },
+    async ({ run, signal, checkpoint }) => {
+      // The run's own Application is not a duplicate of itself.
+      const existing =
+        force || run.applicationId ? null : await findDuplicate(deps.backend, tabUrl, signal);
+
+      if (existing && existing.stage !== 'saved') {
+        return { status: 'duplicate', duplicateOf: existing };
+      }
+      if (existing) {
+        await checkpoint({ applicationId: existing.id, applicationStage: 'saved' });
+      }
+      // The lookup doesn't notice being superseded once its answer is in; no paid work after that.
+      if (signal.aborted) return null;
+
+      const jobInfo = await deps.backend.extractJob(jobDescription, signal);
+      return { status: STEP_STATUS.analysis.succeeded, jobInfo };
+    },
+  );
+}
+
+/** Runs the Tailor Step for an analyzed job. `profile` is the panel's copy, used as a fallback. */
+export async function runTailor(
+  tabId: number,
+  profile: Profile,
+  deps: PipelineDeps = productionDeps,
+  expectedRunId?: string,
+  onClaimed?: (outcome: ClaimResult) => void,
+): Promise<void> {
+  await withRunClaim(
+    tabId,
+    {
+      step: 'tailor',
+      mode: 'transition',
+      cancellation: 'supersede',
+      expectedRunId,
+      requires: asExtractedRun,
+      onClaimed,
     },
     async (claim) => {
       // Waits (bounded) for in-flight API-oracle enrichment, so questions carry the API's wording
       // of choices — otherwise drafted answers may match no element at fill time.
-      const [jobPageData, duplicateOf]: [JobPageData, DuplicateApplication | null] =
-        await Promise.all([
-          deps.detection.snapshotForRun(tabId),
-          force ? Promise.resolve(null) : findDuplicate(deps.backend, tabUrl, claim.signal),
-        ]);
+      const [jobPageData, stored] = await Promise.all([
+        deps.detection.snapshotForRun(tabId),
+        currentProfile(deps, profile),
+      ]);
+      if (claim.signal.aborted || !(await claim.checkpoint({ jobPageData }))) return null;
 
-      const stillCurrent = await claim.checkpoint({
-        status: duplicateOf ? 'duplicate' : STEP_STATUS.analysis.running,
-        jobPageData,
-        duplicateOf,
-      });
-
-      if (!stillCurrent) return null;
-
-      // Stop before any paid model work on a posting the candidate has already applied to.
-      if (duplicateOf) return null;
-
-      return analysisStep(jobDescription, jobPageData, profile, deps, claim.signal);
+      return tailorStep(claim, stored, jobPageData, deps);
     },
   );
+}
+
+/**
+ * Calls off run `runId` while nothing of it is on the page yet: stops the work it is paying for and
+ * goes back to what the candidate had before (see `abandonPreparation`).
+ */
+export async function cancelRun(tabId: number, runId: string): Promise<void> {
+  if ((await getPipelineRun(tabId))?.runId !== runId) return;
+  if (await abandonPreparation(tabId, runId)) abortLiveSteps(tabId);
 }
 
 export async function runFill(

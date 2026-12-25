@@ -302,6 +302,8 @@ describe('the Log tab', () => {
           answers: [],
           source: 'manual',
           stage: 'applied',
+          stageHistory: [],
+          resumeProfile: null,
           notes: [],
           rawDescription: null,
           extractionVersion: null,

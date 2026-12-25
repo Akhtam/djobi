@@ -8,23 +8,29 @@
  * Every response is decoded through its schema too.
  */
 import {
-  AnalyzeApplicationRequestSchema,
-  AnalyzeApplicationResponseSchema,
   AnswerChatRequestSchema,
   AnswerChatResponseSchema,
+  AnswerQuestionsRequestSchema,
+  AnswerQuestionsResponseSchema,
   ApplicationWriteResultSchema,
   baseResumeOf,
   RenderResumePdfRequestSchema,
-  type AnalyzeApplicationResponse,
+  TailoredResumeSchema,
+  TailorResumeRequestSchema,
+  UpdateApplicationStageRequestSchema,
+  UpdateApplicationStageResultSchema,
   type AnswerChatResponse,
   type ApplicationSnapshot,
+  type ApplicationStage,
   type ChatMessage,
   type ApplicationWriteResult,
   type JobInfo,
   type NewApplicationRequest,
   type Profile,
+  type QuestionAnswer,
   type QuestionForModel,
   type TailoredResume,
+  type UpdateApplicationStageResult,
 } from '@djobi/shared';
 import { backendRoutes, requestBody, type BackendRoutes } from '@djobi/http-client';
 import { signIn as authSignIn, signOut as authSignOut, withSharedSessionRetry } from './authClient';
@@ -48,23 +54,21 @@ const sharedRoutes = backendRoutes(transport);
 
 /**
  * The backend-facing half of the Application Pipeline's outside world. The shared routes' contract
- * is `BackendRoutes`'s; `extractJob` serves the Log tab (`panel/LogApplication.tsx`), which never
- * tailors.
+ * is `BackendRoutes`'s.
  */
 export interface BackendClient extends Pick<
   BackendRoutes,
   'extractJob' | 'getProfile' | 'saveProfile' | 'extractResume' | 'findApplicationDuplicates'
 > {
-  /**
-   * The Analysis Step in one `POST /analyze` round trip. The sequencing is the backend's; a fake
-   * answers with the whole response.
-   */
-  analyzeApplication(
-    jobDescription: string,
+  /** Tailors the Profile's resume to an extracted job. */
+  tailorResume(profile: Profile, jobInfo: JobInfo, signal?: AbortSignal): Promise<TailoredResume>;
+  /** Drafts answers for an extracted job. A question the model couldn't answer is left out. */
+  answerQuestions(
     profile: Profile,
+    jobInfo: JobInfo,
     questions: QuestionForModel[],
     signal?: AbortSignal,
-  ): Promise<AnalyzeApplicationResponse>;
+  ): Promise<QuestionAnswer[]>;
   /** One turn of the Ask tab's conversation — cold ask and refinement alike. */
   answerChat(turn: AnswerChatTurn): Promise<AnswerChatResponse>;
   renderResumePdf(
@@ -81,6 +85,15 @@ export interface BackendClient extends Pick<
     idempotencyKey: string,
   ): Promise<ApplicationWriteResult>;
   updateApplication(id: string, payload: ApplicationSnapshot): Promise<ApplicationWriteResult>;
+  /**
+   * Moves an Application out of `from` only. The candidate tracks Stages by hand on the dashboard,
+   * and a late message from a page must not undo that.
+   */
+  setApplicationStage(
+    id: string,
+    stage: ApplicationStage,
+    from: ApplicationStage,
+  ): Promise<UpdateApplicationStageResult>;
   /** Establishes a session, storing the bearer token every other method here then attaches. */
   signIn(email: string, password: string): Promise<void>;
   /** Ends the session, backend-side and locally. */
@@ -94,19 +107,25 @@ export interface BackendClient extends Pick<
 const rawHttpBackendClient: BackendClient = {
   extractJob: sharedRoutes.extractJob,
 
-  analyzeApplication: (jobDescription, profile, questions, signal) =>
-    transport.json('/analyze', AnalyzeApplicationResponseSchema, {
+  tailorResume: (profile, jobInfo, signal) =>
+    transport.json('/tailor-resume', TailoredResumeSchema, {
       method: 'POST',
-      body: requestBody('/analyze', AnalyzeApplicationRequestSchema, {
-        jobDescription,
+      body: requestBody('/tailor-resume', TailorResumeRequestSchema, { profile, jobInfo }),
+      signal,
+    }),
+
+  answerQuestions: async (profile, jobInfo, questions, signal) => {
+    const { answers } = await transport.json('/answer-questions', AnswerQuestionsResponseSchema, {
+      method: 'POST',
+      body: requestBody('/answer-questions', AnswerQuestionsRequestSchema, {
         profile,
+        jobInfo,
         questions,
       }),
       signal,
-      // `/analyze` chains extraction then tailoring/answering, so it gets a longer budget than the
-      // default. 150s leaves headroom over measured times while keeping hangs retryable.
-      timeoutMs: 150_000,
-    }),
+    });
+    return answers;
+  },
 
   answerChat: ({ profile, question, jobInfo, currentAnswer, messages }) =>
     transport.json('/answer-chat', AnswerChatResponseSchema, {
@@ -150,6 +169,19 @@ const rawHttpBackendClient: BackendClient = {
       { method: 'PATCH', body: payload },
     ),
 
+  setApplicationStage: (id, stage, from) =>
+    transport.json(
+      `/applications/${encodeURIComponent(id)}/stage?response=compact`,
+      UpdateApplicationStageResultSchema,
+      {
+        method: 'PATCH',
+        body: requestBody('/applications/:id/stage', UpdateApplicationStageRequestSchema, {
+          stage,
+          from,
+        }),
+      },
+    ),
+
   findApplicationDuplicates: sharedRoutes.findApplicationDuplicates,
 
   signIn: authSignIn,
@@ -165,7 +197,8 @@ type RecoveredMethod = Exclude<keyof BackendClient, 'signIn' | 'signOut'>;
  */
 const RECOVERED_METHODS = [
   'extractJob',
-  'analyzeApplication',
+  'tailorResume',
+  'answerQuestions',
   'answerChat',
   'renderResumePdf',
   'getProfile',
@@ -173,6 +206,7 @@ const RECOVERED_METHODS = [
   'extractResume',
   'saveApplication',
   'updateApplication',
+  'setApplicationStage',
   'findApplicationDuplicates',
 ] as const satisfies readonly RecoveredMethod[];
 
@@ -268,20 +302,20 @@ export function createFakeBackendClient(
 
   const fake: BackendClient = {
     extractJob: guarded('/extract-job', () => Promise.resolve(FAKE_JOB_INFO)),
-    // A whole `/analyze` response: the Profile's resume untailored and a stock draft per question.
-    analyzeApplication: guarded(
-      '/analyze',
-      (_jobDescription: string, profile: Profile, questions: QuestionForModel[]) =>
-        Promise.resolve({
-          jobInfo: FAKE_JOB_INFO,
-          tailoredResume: baseResumeOf(profile),
-          answers: questions.map((question) => ({
+    tailorResume: guarded('/tailor-resume', (profile: Profile) =>
+      Promise.resolve(baseResumeOf(profile)),
+    ),
+    answerQuestions: guarded(
+      '/answer-questions',
+      (_profile: Profile, _jobInfo: JobInfo, questions: QuestionForModel[]) =>
+        Promise.resolve(
+          questions.map((question) => ({
             fieldId: question.fieldId,
             question: question.question,
             answer: question.knownAnswer ?? 'Draft answer.',
             sourceStoryIds: [],
           })),
-        }),
+        ),
     ),
     answerChat: guarded('/answer-chat', () => Promise.resolve({ reply: 'Here you go.' })),
     // Four bytes of `%PDF`, which is all any caller here does anything with.
@@ -312,6 +346,9 @@ export function createFakeBackendClient(
         Promise.resolve({ id: 'application-1' }),
     ),
     updateApplication: guarded('/applications', () => Promise.resolve({ id: 'application-1' })),
+    setApplicationStage: guarded('/applications', (id: string, stage: ApplicationStage) =>
+      Promise.resolve({ id, stage }),
+    ),
     findApplicationDuplicates: guarded('/applications', () =>
       Promise.resolve({ count: 0, latest: null }),
     ),

@@ -26,8 +26,11 @@ import type {
  * input gets the file is `content/index.ts`'s choice.
  */
 export interface FillPageCommand {
-  /** The run being filled, kept by the page so it can name it if the candidate then submits. */
-  runId: string;
+  /**
+   * The run being filled, kept by the page so it can name it if the candidate then submits. Quick
+   * Fill has none, and a form it filled is not watched.
+   */
+  runId?: string | undefined;
   fields: DetectedField[];
   values: Record<string, string>;
   resume?: { name: string; type: string; bytes: ArrayBuffer } | undefined;

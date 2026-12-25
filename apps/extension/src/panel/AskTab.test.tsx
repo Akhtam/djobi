@@ -313,7 +313,11 @@ describe('AskTab — a seeded refinement', () => {
 
     // The run travels with the answer: `useActiveRun.updateAnswer` refuses a write meant for a run
     // the panel is no longer showing, which a render-time check alone cannot do.
-    expect(onUseAnswer).toHaveBeenCalledWith(seed.runId, 'field-7', 'A short answer.');
+    expect(onUseAnswer).toHaveBeenCalledWith(seed.runId, {
+      fieldId: 'field-7',
+      question: seed.question,
+      answer: 'A short answer.',
+    });
   });
 
   it('starts a fresh thread when the same card is handed over again', async () => {

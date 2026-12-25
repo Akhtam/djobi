@@ -1,5 +1,5 @@
 /**
- * The three commands: each pairs its message with its optimistic status and names its run. Covers
+ * The step commands: each pairs its message with its optimistic status and names its run. Covers
  * the state before Chrome names a tab, which the tab's own tests can't reach.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,7 +69,6 @@ describe('pipelineCommands', () => {
         type: 'START_ANALYSIS',
         tabId: 1,
         tabUrl: JOB_URL,
-        profile,
         jobDescription: 'Senior Engineer at Acme...',
         force: false,
       }),
@@ -86,6 +85,7 @@ describe('pipelineCommands', () => {
   });
 
   it.each([
+    ['tailor', 'START_TAILOR', (c: ReturnType<typeof commandsFor>) => c.tailor()],
     ['fill', 'START_FILL', (c: ReturnType<typeof commandsFor>) => c.fill()],
     ['save', 'START_SAVE_APPLICATION', (c: ReturnType<typeof commandsFor>) => c.save()],
   ])('names the run %s is about, so a delayed command cannot claim another', (step, type, send) => {
@@ -99,6 +99,15 @@ describe('pipelineCommands', () => {
     });
   });
 
+  it('calls off the run it names, raising no status: the store shows what is left', () => {
+    const { sendMessage } = fakeChrome();
+    commandsFor().cancel();
+    expect(raised).toEqual([]);
+    expect(sendMessage.mock.calls[0]![0]!).toMatchObject({
+      payload: { type: 'CANCEL_RUN', tabId: 1, runId: 'run-1' },
+    });
+  });
+
   /**
    * Before Chrome has named a tab there is nothing to address. The Analyze button is rendered and
    * enabled in that state — it is disabled on the Job Description, not on the tab — so this is a
@@ -109,8 +118,10 @@ describe('pipelineCommands', () => {
     const commands = commandsFor(activeRun({ tabId: null }));
 
     expect(commands.analyze()).toBe(false);
+    commands.tailor();
     commands.fill();
     commands.save();
+    commands.cancel();
 
     expect(sendMessage).not.toHaveBeenCalled();
     expect(raised).toEqual([]);
@@ -134,12 +145,14 @@ describe('pipelineCommands', () => {
     expect(raised).toEqual([]);
   });
 
-  it('sends no Fill or Save with no run to name', () => {
+  it('sends no later step and no cancellation with no run to name', () => {
     const { sendMessage } = fakeChrome();
     const commands = commandsFor(activeRun({ run: null }));
 
+    commands.tailor();
     commands.fill();
     commands.save();
+    commands.cancel();
 
     expect(sendMessage).not.toHaveBeenCalled();
     expect(raised).toEqual([]);

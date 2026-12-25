@@ -383,6 +383,7 @@ body {
 }
 
 .question-card textarea,
+.question-card select,
 .question-card input {
   width: 100%;
   font: inherit;
@@ -402,18 +403,21 @@ body {
     background 120ms ease;
 }
 
-/* Single-line variant of the above: no resize handle, and no textarea min-height. */
+/* Single-line variants of the above: no resize handle, and no textarea min-height. */
+.question-card select,
 .question-card input {
   resize: none;
   min-height: 0;
 }
 
 .question-card textarea:hover,
+.question-card select:hover,
 .question-card input:hover {
   border-color: color-mix(in srgb, var(--border) 40%, var(--text-muted));
 }
 
 .question-card textarea:focus,
+.question-card select:focus,
 .question-card input:focus {
   outline: none;
   background: var(--surface);
@@ -668,6 +672,67 @@ button:disabled {
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
+}
+
+.question-required {
+  font-style: normal;
+  color: var(--danger);
+}
+
+.question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.question-actions .hint,
+.panel-footer .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fit-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fit-group h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fit-group em {
+  font-style: normal;
+  color: var(--text-muted);
+}
+
+.quick-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.quick-fill p {
+  margin: 0 0 6px;
+}
+
+.submission-banner {
+  margin-bottom: 14px;
+  flex: 0 0 auto;
+}
+
+.submission-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.submission-actions button {
+  width: auto;
 }
 
 /*

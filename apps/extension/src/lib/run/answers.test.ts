@@ -55,6 +55,11 @@ describe('answersFor', () => {
     expect(drafted.unanswered([field(), unmatched])).toEqual([unmatched]);
   });
 
+  it('counts a question whose answer was cleared as unanswered', () => {
+    const drafted = answersFor(run([field()], [answer({ answer: ' ' })]));
+    expect(drafted.unanswered([field()])).toEqual([field()]);
+  });
+
   it('ignores fields that are not questions', () => {
     const email = field({ id: 'f3', label: 'Email', category: 'email', inputType: 'email' });
 

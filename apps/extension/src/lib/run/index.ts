@@ -22,6 +22,8 @@ export {
   canReview,
   canSave,
   canStart,
+  canTailor,
+  isPreparing,
   hasFilled,
   hasRecordedFill,
   hasUnsavedFill,
@@ -33,6 +35,7 @@ export {
 
 export {
   asAnalyzedRun,
+  asExtractedRun,
   backgroundProgressOf,
   isRunFailureKind,
   panelEditsOf,
@@ -40,6 +43,7 @@ export {
   RUN_FAILURE_KINDS,
   type AnalyzedRun,
   type DuplicateApplication,
+  type ExtractedRun,
   type FillOutcome,
   type PipelineFailure,
   type PipelineRunState,

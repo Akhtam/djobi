@@ -112,6 +112,10 @@ describe('httpBackendClient', () => {
           phone: profile.phone,
           location: profile.location,
           links: profile.links,
+          summary: profile.summary,
+          projects: profile.projects,
+          certifications: profile.certifications,
+          awards: profile.awards,
           education: profile.education,
           resumePageSize: profile.resumePageSize,
           showRolePrefix: profile.showRolePrefix,
@@ -133,27 +137,15 @@ describe('httpBackendClient', () => {
     });
   });
 
-  it('sends the union of tailoring and drafting fields to the consolidated Analysis Step call', async () => {
-    await httpBackendClient.analyzeApplication('A posting.', profile, []);
+  it('moves an application only out of the stage it is expected in', async () => {
+    vi.mocked(transport.json).mockResolvedValue({ id: 'a b', stage: 'applied' });
+    await httpBackendClient.setApplicationStage('a b', 'applied', 'saved');
 
-    expect(transport.json).toHaveBeenCalledWith('/analyze', expect.anything(), {
-      method: 'POST',
-      body: {
-        jobDescription: 'A posting.',
-        profile: {
-          workExperience: profile.workExperience,
-          education: profile.education,
-          maxBulletsPerRole: profile.maxBulletsPerRole,
-          skills: profile.skills,
-          stories: profile.stories,
-          customAnswers: profile.customAnswers,
-        },
-        questions: [],
-      },
-      signal: undefined,
-      // The one route with a deadline of its own: it chains what were two model calls.
-      timeoutMs: 150_000,
-    });
+    expect(transport.json).toHaveBeenCalledWith(
+      '/applications/a%20b/stage?response=compact',
+      expect.anything(),
+      { method: 'PATCH', body: { stage: 'applied', from: 'saved' } },
+    );
   });
 
   it('encodes the id into the update path', async () => {
@@ -165,6 +157,7 @@ describe('httpBackendClient', () => {
       jobInfo,
       tailoredResume,
       answers: [],
+      resumeProfile: null,
       rawDescription: null,
       extractionVersion: null,
       requirementEvidence: null,
@@ -241,12 +234,12 @@ describe('httpBackendClient', () => {
     ).rejects.toThrow(/latest must be/);
   });
 
-  it('rejects an analysis whose tailored resume came back without its work experience', async () => {
+  it('rejects a tailored resume that came back without its work experience', async () => {
     // A model-written payload with a missing half must fail here. Cast unchecked, it would be
     // checkpointed onto the run and surface two steps later as an empty PDF.
-    respondWith({ jobInfo, tailoredResume: { skills: ['TypeScript'] }, answers: [] });
+    respondWith({ skills: ['TypeScript'] });
 
-    await expect(httpBackendClient.analyzeApplication('a posting', profile, [])).rejects.toThrow();
+    await expect(httpBackendClient.tailorResume(profile, jobInfo)).rejects.toThrow();
   });
 
   it('rejects job info whose requirements came back as prose rather than a list', async () => {
@@ -257,12 +250,10 @@ describe('httpBackendClient', () => {
 
   it('rejects a drafted answer missing the field it belongs to, which nothing downstream could fill', async () => {
     respondWith({
-      jobInfo,
-      tailoredResume,
       answers: [{ question: 'Why us?', answer: 'Because.', sourceStoryIds: [] }],
     });
 
-    await expect(httpBackendClient.analyzeApplication('a posting', profile, [])).rejects.toThrow();
+    await expect(httpBackendClient.answerQuestions(profile, jobInfo, [])).rejects.toThrow();
   });
 
   it('reads an absent profile as null rather than failing on it', async () => {
@@ -316,6 +307,10 @@ describe('httpBackendClient.answerChat', () => {
       body: {
         profile: {
           workExperience: profile.workExperience,
+          summary: profile.summary,
+          projects: profile.projects,
+          certifications: profile.certifications,
+          awards: profile.awards,
           education: profile.education,
           skills: profile.skills,
           stories: profile.stories,
@@ -404,9 +399,13 @@ describe('Profile projections', () => {
       'answerChat',
       () => httpBackendClient.answerChat({ profile: disclosing, question: 'Why?', messages: [] }),
     ],
+    ['tailorResume', () => httpBackendClient.tailorResume(disclosing, jobInfo)],
     [
-      'analyzeApplication',
-      () => httpBackendClient.analyzeApplication('A posting.', disclosing, []),
+      'answerQuestions',
+      () => {
+        vi.mocked(transport.json).mockResolvedValue({ answers: [] });
+        return httpBackendClient.answerQuestions(disclosing, jobInfo, []);
+      },
     ],
   ])('keeps contact details and screening declarations out of %s', async (_name, send) => {
     const sent = await profileSentBy(send);
