@@ -138,8 +138,9 @@ async function listApplicationsByJobUrl(userId: string, jobUrl: string): Promise
 /**
  * Inserts an Application owned by `userId`. With `idempotencyKey`, `ON CONFLICT` puts this snapshot
  * on the row a previous attempt already wrote — the candidate may have edited it since — without
- * touching what the record owns (`stage` and its history, `notes`, `source`, `createdAt`). Keyless inserts never
- * conflict: unique indexes treat `NULL`s as distinct.
+ * touching what the record owns (`stage` and its history, `notes`, `source`, `createdAt`). The one
+ * exception: a retry that says the candidate applied moves a row still in `saved`. Keyless inserts
+ * never conflict: unique indexes treat `NULL`s as distinct.
  */
 async function saveApplication(
   userId: string,
@@ -163,7 +164,11 @@ async function saveApplication(
     })
     .onConflictDoUpdate({
       target: [applications.userId, applications.idempotencyKey],
-      set: { ...snapshot, jobKey },
+      set: {
+        ...snapshot,
+        jobKey,
+        ...(newApplication.stage === 'applied' ? stageMove('applied', 'saved') : {}),
+      },
     })
     .returning();
   // An upsert with `RETURNING` always yields the inserted or conflicting row.
@@ -247,6 +252,21 @@ async function getApplicationDuplicateSummary(
 }
 
 /**
+ * The columns a move to `stage` sets: none change when the row is already there, or isn't in `from`.
+ */
+function stageMove(stage: ApplicationStage, from?: ApplicationStage) {
+  const moves = from
+    ? sql`(${applications.stage} = ${from} and ${applications.stage} <> ${stage})`
+    : sql`(${applications.stage} <> ${stage})`;
+  const entry = JSON.stringify([{ stage, at: new Date().toISOString() }]);
+  return {
+    stage: sql`case when ${moves} then ${stage} else ${applications.stage} end`,
+    stageHistory: sql`case when ${moves} then ${applications.stageHistory} || ${entry}::jsonb
+      else ${applications.stageHistory} end`,
+  };
+}
+
+/**
  * Moves an Application to a new stage, or `null` if `userId` has no such row. The guard on `from` and
  * the history entry are part of the one statement, so simultaneous moves are each recorded.
  */
@@ -257,17 +277,9 @@ async function updateApplicationStage(
   from?: ApplicationStage,
 ): Promise<Written<UpdateApplicationStageResult> | null> {
   if (!isApplicationId(id)) return null;
-  const moves = from
-    ? sql`(${applications.stage} = ${from} and ${applications.stage} <> ${stage})`
-    : sql`(${applications.stage} <> ${stage})`;
-  const entry = JSON.stringify([{ stage, at: new Date().toISOString() }]);
   const [row] = await db
     .update(applications)
-    .set({
-      stage: sql`case when ${moves} then ${stage} else ${applications.stage} end`,
-      stageHistory: sql`case when ${moves} then ${applications.stageHistory} || ${entry}::jsonb
-        else ${applications.stageHistory} end`,
-    })
+    .set(stageMove(stage, from))
     .where(and(eq(applications.id, id), eq(applications.userId, userId)))
     .returning();
 

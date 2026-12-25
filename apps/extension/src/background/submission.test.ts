@@ -121,6 +121,38 @@ describe('a submission', () => {
     );
   });
 
+  it('keeps the answers to two questions with one label apart', async () => {
+    const explain = (fieldId: string, text: string) => ({
+      fieldId,
+      question: 'If yes, please explain',
+      answer: text,
+      sourceStoryIds: [],
+    });
+    const { deps, backend } = setUp();
+    await filledRun({ answers: [explain('f-1', 'A'), explain('f-2', 'B')] });
+    const report = [explain('f-1', 'A'), explain('f-2', 'B, by hand')].map(
+      ({ sourceStoryIds: _, ...submitted }) => submitted,
+    );
+    await recordSubmission(TAB, { runId: 'run-1', answers: report }, deps);
+    expect(backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ answers: [explain('f-1', 'A'), explain('f-2', 'B, by hand')] }),
+      expect.anything(),
+    );
+  });
+
+  it('finds the drafted answer by its label when the page renumbered its fields', async () => {
+    const { deps, backend } = setUp();
+    await recordSubmission(
+      TAB,
+      { runId: 'run-1', answers: [{ fieldId: 'f-9', question: 'Why us?', answer: 'By hand.' }] },
+      deps,
+    );
+    expect(backend.saveApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ answers: [{ ...answer, answer: 'By hand.' }] }),
+      expect.anything(),
+    );
+  });
+
   it('keeps the drafted answer when the page reports nothing readable for it', async () => {
     const { deps, backend } = setUp();
     await recordSubmission(

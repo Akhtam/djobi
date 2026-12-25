@@ -202,7 +202,7 @@ export const SCREENING_TOPICS: readonly [
   {
     topic: 'race_ethnicity',
     label: 'Race / ethnicity',
-    pattern: /\brace\b|ethnic/i,
+    pattern: /\brace\b(?! conditions?\b)|ethnic/i,
     suggestions: ['Decline to self-identify'],
   },
   {
@@ -270,7 +270,39 @@ export const CustomAnswerSchema: z.ZodObject<
 });
 export type CustomAnswer = z.infer<typeof CustomAnswerSchema>;
 
+/** Asks for prose about something the candidate did or knows. */
+const ESSAY =
+  /\b(?:describe|tell (?:us|me)|walk (?:us|me) through|give (?:us |me )?an example|share an? (?:example|time)|a time (?:when|you)|(?:your|any|have|what) experience|how (?:would|have|do|did) you)\b/i;
+
+/** Asks what the candidate is or needs, however it is phrased. */
+const ABOUT_THE_CANDIDATE =
+  /\b(?:identify|yourself|you (?:now |will |may |would )?(?:require|need))\b|\byour (?:(?!experience)\w+ ){0,2}(?:disab|race\b|ethnic|gender|sex\b|veteran|sponsor|visa|relocat|salary|commute|notice|start)|\bhow did you (?:hear|find)|\bwhen (?:can|could) you/i;
+
+/**
+ * `question` without its essay sentences, which may contain a declaration's words without asking
+ * for one: "products for users with disabilities", "won over a sponsor".
+ */
+function declarationPart(question: string): string {
+  return question
+    .split(/(?<=[.?!;])\s+|\n+/)
+    .filter((sentence) => !ESSAY.test(sentence) || ABOUT_THE_CANDIDATE.test(sentence))
+    .join(' ');
+}
+
 /** The topic `question` is asking about, or `undefined` if it isn't one of the known ones. */
 export function matchScreeningTopic(question: string): ScreeningTopic | undefined {
-  return SCREENING_TOPICS.find((entry) => entry.pattern.test(question))?.topic;
+  const declaration = declarationPart(question);
+  return SCREENING_TOPICS.find((entry) => entry.pattern.test(declaration))?.topic;
+}
+
+/** Personal facts forms ask for that no {@link SCREENING_TOPICS} entry stores. */
+const PERSONAL =
+  /sexual orientation|transgender|\blgbt|\bqueer\b|non-?binary|\bpronouns?\b|\bbirth ?(?:date|day)|date of birth|\bdob\b|how old are you|\byour age\b|^age\b|marital|\breligio|pregnan|national origin|nationality|citizenship|social security|\bssn\b/i;
+
+/**
+ * Whether only the candidate can answer `question`: a declaration or a personal fact. Never drafted
+ * by a model, and not recorded when the candidate answers it on the page by hand.
+ */
+export function isCandidateOnly(question: string): boolean {
+  return matchScreeningTopic(question) !== undefined || PERSONAL.test(declarationPart(question));
 }

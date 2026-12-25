@@ -2,7 +2,7 @@
  * Reads back what a form's questions hold, at the moment the candidate submits it: they may have
  * reworded an answer, or answered a question djobi left blank, on the page itself.
  */
-import { matchScreeningTopic, type DetectedField } from '@djobi/shared';
+import { isCandidateOnly, type DetectedField } from '@djobi/shared';
 import { autofillSource } from '../lib/fieldDisposition';
 import type { SubmittedAnswer } from '../lib/messages';
 import { choiceLabel, choicesIn, resolveField } from './detectedFieldDom';
@@ -25,8 +25,8 @@ function answerIn(doc: Document, field: DetectedField): string {
 }
 
 /**
- * The answers on the page to the questions among `fields`. Declarations such as sponsorship or
- * disability are left out unless djobi filled them (`filledIds`): what the candidate discloses to
+ * The answers on the page to the questions among `fields`. Declarations and personal facts
+ * are left out unless djobi filled them (`filledIds`): what the candidate discloses to
  * an employer by hand is not djobi's to record.
  */
 export function readAnswers(
@@ -36,7 +36,7 @@ export function readAnswers(
 ): SubmittedAnswer[] {
   return fields
     .filter((field) => autofillSource(field.category) === 'question')
-    .filter((field) => filledIds.has(field.id) || !matchScreeningTopic(field.label))
+    .filter((field) => filledIds.has(field.id) || !isCandidateOnly(field.label))
     .map((field) => ({
       fieldId: field.id,
       question: field.label,

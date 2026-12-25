@@ -4,6 +4,7 @@
  */
 import {
   ApplicationStageSchema,
+  appliedAt,
   type ApplicationListItem,
   type ApplicationStage,
   type KeywordCategory,
@@ -70,12 +71,9 @@ export const STAGE_LABELS: Record<ApplicationStage, string> = {
 
 type Dated = Pick<ApplicationListItem, 'stage' | 'createdAt' | 'stageHistory'>;
 
-/**
- * When the candidate applied; for a job still only saved, when it was saved. Rows without an
- * `applied` entry in their history use the save date too.
- */
-export function appliedOrSavedAt({ createdAt, stageHistory }: Dated): string {
-  return stageHistory.findLast(({ stage }) => stage === 'applied')?.at ?? createdAt;
+/** When the candidate applied; for a job still only saved, when it was saved. */
+export function appliedOrSavedAt(application: Dated): string {
+  return appliedAt(application) ?? application.createdAt;
 }
 
 /** How long to wait for an answer before suggesting there won't be one. */

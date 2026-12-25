@@ -13,7 +13,6 @@ import {
 import { detectFields } from './detectFields';
 import { isJobApplicationPage, watchForJobApplicationPage } from './detect';
 import { fillPage } from './fillForm';
-import { resolveField } from './detectedFieldDom';
 import { readAnswers } from './readAnswers';
 import { watchForConfirmation } from './submissionConfirmation';
 import { armSubmitWatch } from './submitWatch';
@@ -134,15 +133,15 @@ function tell(message: ReportSubmissionMessage | ReportConfirmationMessage): voi
   }
 }
 
-function awaitConfirmation(formFields: Element[]): void {
+function awaitConfirmation(onForm: boolean): void {
   stopConfirmationWatch?.();
-  stopConfirmationWatch = watchForConfirmation(document, formFields, () => {
+  stopConfirmationWatch = watchForConfirmation(document, onForm, () => {
     rememberSubmission(null);
     tell({ type: 'REPORT_CONFIRMATION' });
   });
 }
 
-if (submittedJustNow()) awaitConfirmation([]);
+if (submittedJustNow()) awaitConfirmation(false);
 
 /**
  * How long after a submission another one is a new attempt. One press fires a click and then the
@@ -162,7 +161,7 @@ function watchForSubmission(runId: string, filledIds: ReadonlySet<string>): void
       const { fields } = scan();
       tell({ type: 'REPORT_SUBMISSION', runId, answers: readAnswers(document, fields, filledIds) });
       rememberSubmission(Date.now());
-      awaitConfirmation(fields.flatMap((field) => resolveField(document, field) ?? []));
+      awaitConfirmation(true);
       rearmId = setTimeout(arm, NEW_ATTEMPT_MS);
     });
     stopSubmitWatch = () => {

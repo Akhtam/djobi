@@ -4,7 +4,7 @@
  */
 import {
   findAnswerForField,
-  matchScreeningTopic,
+  isCandidateOnly,
   normalizeLabel,
   type DetectedField,
   type QuestionAnswer,
@@ -52,7 +52,7 @@ function cardFor(
     required: field?.required ?? false,
     choices: field?.options?.map((option) => option.label) ?? null,
     refinable: field === null || (field.elementRole === 'native' && !field.options),
-    screening: matchScreeningTopic(question) !== undefined,
+    screening: isCandidateOnly(question),
   };
 }
 

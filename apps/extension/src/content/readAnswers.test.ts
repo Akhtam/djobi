@@ -71,4 +71,17 @@ describe('readAnswers', () => {
     expect(readAnswers(document, [visa])).toEqual([]);
     expect(readAnswers(document, [visa], new Set(['visa']))).toHaveLength(1);
   });
+
+  it.each([
+    'Do you identify as transgender?',
+    'What is your sexual orientation?',
+    'Are you a member of the LGBTQ+ community?',
+    'What are your pronouns?',
+    'Date of birth',
+    'Religion',
+    'Marital status',
+  ])('leaves out “%s” when the candidate answered it by hand', (label) => {
+    document.body.innerHTML = '<input id="own" value="Mine to share" />';
+    expect(readAnswers(document, [field('own', { label })])).toEqual([]);
+  });
 });

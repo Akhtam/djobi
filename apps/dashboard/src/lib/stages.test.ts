@@ -102,6 +102,22 @@ describe('daysWithoutReply', () => {
     expect(daysWithoutReply(applied, now)).toBe(60);
   });
 
+  it('keeps counting when a stage change is undone', () => {
+    const undone = {
+      ...applied,
+      stageHistory: [
+        { stage: 'applied' as const, at: '2026-05-01T12:00:00.000Z' },
+        { stage: 'no_reply' as const, at: '2026-06-29T12:00:00.000Z' },
+        { stage: 'applied' as const, at: '2026-06-29T12:01:00.000Z' },
+      ],
+    };
+    expect(daysWithoutReply(undone, now)).toBe(60);
+    // The same on a row older than the history, which begins with the first change.
+    expect(daysWithoutReply({ ...undone, stageHistory: undone.stageHistory.slice(1) }, now)).toBe(
+      60,
+    );
+  });
+
   it('says nothing before thirty days, or once anything has been heard or decided', () => {
     expect(daysWithoutReply({ ...applied, createdAt: '2026-06-01T12:00:00.000Z' }, now)).toBeNull();
     expect(daysWithoutReply({ ...applied, createdAt: '2026-05-31T12:00:00.000Z' }, now)).toBe(30);

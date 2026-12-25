@@ -485,6 +485,20 @@ describe.each(ADAPTERS)('ApplicationStore contract — %s', (_name, freshStore) 
       expect((await stagesOf(id))?.toSorted()).toEqual(['applied', 'onsite', 'phone_screen']);
     });
 
+    it('moves from saved to applied when the retried create says the candidate applied', async () => {
+      const { id } = await store.create(USER_A, newApplication({ stage: 'saved' }), 'run-1');
+      const retried = await store.create(USER_A, newApplication({ stage: 'applied' }), 'run-1');
+
+      expect(retried).toMatchObject({ id, application: { stage: 'applied' } });
+      expect(await stagesOf(id)).toEqual(['saved', 'applied']);
+    });
+
+    it('does not go back to saved on a retried create', async () => {
+      const { id } = await store.create(USER_A, newApplication({ stage: 'applied' }), 'run-1');
+      await store.create(USER_A, newApplication({ stage: 'saved' }), 'run-1');
+      expect(await stagesOf(id)).toEqual(['applied']);
+    });
+
     it('is left alone by a re-save and by a retried create', async () => {
       const { source: _s, stage: _g, notes: _n, ...snapshot } = newApplication();
       const { id } = await store.create(USER_A, newApplication(), 'run-1');

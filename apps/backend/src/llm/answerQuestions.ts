@@ -3,6 +3,7 @@ import {
   failureMessage,
   matchPreparedAnswerToOption,
   matchOptionLabel,
+  isCandidateOnly,
   matchScreeningTopic,
   normalizeLabel,
   QuestionAnswerSchema,
@@ -220,7 +221,7 @@ export async function answerQuestions(
   if (questions.length === 0) return [];
 
   const toDraft = questions.filter(
-    (question) => !question.knownAnswer && !matchScreeningTopic(question.question),
+    (question) => !question.knownAnswer && !isCandidateOnly(question.question),
   );
   if (toDraft.length === 0) return reconcileAnswers([], questions, profile);
 

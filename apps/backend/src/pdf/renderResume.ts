@@ -87,6 +87,20 @@ interface TextStyle {
   lineHeightMultiplier?: number;
 }
 
+/** `text` with a space inside every word wider than `width`, wherever the line is full. */
+function breakWideWords(text: string, { font, size }: TextStyle, width: number): string {
+  const fits = (word: string) => font.getTextWidth(word, size) <= width;
+  return text.replace(/\S+/g, (word) => {
+    if (fits(word)) return word;
+    const pieces = [''];
+    for (const character of word) {
+      if (fits(pieces.at(-1)! + character)) pieces[pieces.length - 1] += character;
+      else pieces.push(character);
+    }
+    return pieces.join(' ');
+  });
+}
+
 /**
  * Lays a resume out top-down across as many pages as needed. The cursor is measured from the page
  * top and converted to PDF's bottom-left origin only when drawing. Overflow starts a new page —
@@ -186,16 +200,18 @@ class ResumeLayout {
   }
 
   /**
-   * Draws a wrapped paragraph. `layoutText` never splits a word, so no hyphen enters the content
-   * stream to fail `preflightResumePdf`'s text comparison.
+   * Draws a wrapped paragraph. `layoutText` never splits a word, so one wider than the line (a long
+   * URL) is broken here; it would run off the page. No hyphen is added: it would become part of the
+   * URL.
    */
   drawParagraph(text: string, style: TextStyle, indent = 0): void {
     const lineHeight = this.lineHeightFor(style.size, style.lineHeightMultiplier);
+    const width = this.wrapWidth(this.contentWidth - indent, text, style);
     const { lines } = layoutText(
-      text,
+      breakWideWords(text, style, width),
       style.font,
       style.size,
-      this.wrapWidth(this.contentWidth - indent, text, style),
+      width,
       lineHeight,
     );
 

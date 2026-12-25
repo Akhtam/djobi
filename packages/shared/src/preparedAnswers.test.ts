@@ -268,3 +268,55 @@ describe('withRememberedAnswer', () => {
     expect(profile.customAnswers).toHaveLength(1);
   });
 });
+
+describe('an essay question that contains a screening word', () => {
+  const profile = {
+    screeningAnswers: {
+      disability_status: 'Decline to self-identify',
+      race_ethnicity: 'Decline to self-identify',
+      sponsorship_required: 'No',
+    },
+    customAnswers: [],
+  };
+
+  it.each([
+    'Describe your experience building products for users with disabilities',
+    'Describe a race condition you debugged',
+    'What is a race condition?',
+    'Tell us about a time you won over an executive sponsor',
+    'Do you have experience working with veterans?',
+  ])('is drafted, and remembered as itself: %s', (question) => {
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }])).toMatchObject({
+      resolved: [],
+      forModel: [{ question }],
+      forCandidate: [],
+    });
+    const remembered = withRememberedAnswer(profile, question, 'My essay.');
+    expect(remembered.screeningAnswers).toEqual(profile.screeningAnswers);
+    expect(remembered.customAnswers).toEqual([{ question, answer: 'My essay.' }]);
+  });
+
+  it.each([
+    ['Do you have a disability? If so, please describe any accommodation.', 'disability_status'],
+    ['Please describe your disability status', 'disability_status'],
+    ['How would you describe yourself (race/ethnicity)?', 'race_ethnicity'],
+    ['How do you identify your race?', 'race_ethnicity'],
+    ['Describe the visa sponsorship you require', 'sponsorship_required'],
+    ['Will you require sponsorship? Tell us about your visa.', 'sponsorship_required'],
+  ] as const)('is still a declaration when it asks about the candidate: %s', (question, topic) => {
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }]).resolved).toEqual([
+      { fieldId: 'q', question, answer: profile.screeningAnswers[topic] },
+    ]);
+  });
+});
+
+it.each(['Do you identify as transgender?', 'What are your pronouns?', 'Date of birth'])(
+  'leaves “%s” to the candidate, as no model can know it',
+  (question) => {
+    const profile = { screeningAnswers: {}, customAnswers: [] };
+    expect(splitPreparedQuestions(profile, [{ fieldId: 'q', question }])).toMatchObject({
+      forModel: [],
+      forCandidate: [{ question }],
+    });
+  },
+);

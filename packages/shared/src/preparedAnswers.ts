@@ -11,7 +11,7 @@
  *
  * Shared: the extension splits questions; the backend puts `knownAnswer` into the prompt.
  */
-import { matchScreeningTopic, type CustomAnswer } from './screeningAnswers.js';
+import { isCandidateOnly, matchScreeningTopic, type CustomAnswer } from './screeningAnswers.js';
 import {
   matchByOverlap,
   matchPreparedAnswerToOption,
@@ -40,7 +40,7 @@ export interface ResolvedQuestion extends PendingQuestion {
 export interface SplitQuestions {
   resolved: ResolvedQuestion[];
   forModel: QuestionForModel[];
-  /** Screening questions with no stored answer. Only the candidate may answer these. */
+  /** Declarations and personal facts with no stored answer. Only the candidate may give these. */
   forCandidate: PendingQuestion[];
 }
 
@@ -108,7 +108,7 @@ export function splitPreparedQuestions(
     const prepared = preparedAnswerFor(profile, question.question);
 
     if (prepared === undefined) {
-      if (matchScreeningTopic(question.question)) forCandidate.push(question);
+      if (isCandidateOnly(question.question)) forCandidate.push(question);
       else forModel.push(question);
       continue;
     }

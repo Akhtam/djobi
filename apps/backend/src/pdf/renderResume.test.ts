@@ -67,6 +67,20 @@ describe('renderResumePdf', () => {
     expect(text).not.toContain('Senior Software Engineer, Acme');
   });
 
+  it.each([126, 300])('renders a project whose link is %i characters long', async (length) => {
+    const link = `https://chromewebstore.google.com/detail/${'abcdefghij'.repeat(30)}`.slice(
+      0,
+      length,
+    );
+    const project = { name: 'Tab tidy', link, description: 'Sorts tabs.', bullets: [] };
+    const bytes = await renderResumePdf(
+      { ...sampleProfile, projects: [project] },
+      sampleTailoredResume,
+    );
+    const { text } = await extractText(await getDocumentProxy(bytes), { mergePages: true });
+    expect(text.replace(/\s/g, '')).toContain(link);
+  });
+
   it('prints the summary, projects, certifications and awards, each in its place', async () => {
     const buffer = await renderResumePdf(
       {

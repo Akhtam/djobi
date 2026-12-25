@@ -1105,7 +1105,19 @@ describe('waiting on a combobox menu', () => {
     const { ms } = await timedFill([combobox('c')], { c: 'LinkedIn' });
 
     expect(presses).toHaveBeenCalledTimes(1);
-    expect(ms).toBeLessThan(700);
+    // One full wait, since the answer may still be on its way, and no second one.
+    expect(ms).toBeLessThan(1_700);
+  });
+
+  it('does not take “No results” as final while a search may still be answered', async () => {
+    menu('input', (listbox) => {
+      listbox.textContent = 'No results';
+      setTimeout(() => offer(listbox, 'LinkedIn'), 600);
+    });
+
+    const { filled } = await timedFill([combobox('c')], { c: 'LinkedIn' });
+
+    expect(filled).toEqual(['c']);
   });
 
   it('waits for a choice that arrives late over the network', async () => {

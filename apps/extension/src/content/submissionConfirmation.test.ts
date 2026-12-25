@@ -4,9 +4,9 @@ import { watchForConfirmation } from './submissionConfirmation';
 const FORM = '<form><input id="email" /><input type="file" name="resume" /></form>';
 let stop: () => void = () => {};
 
-function watch(formFields: Element[] = [document.querySelector('#email')!]) {
+function watch(onForm = true) {
   const onConfirmed = vi.fn();
-  stop = watchForConfirmation(document, formFields, onConfirmed);
+  stop = watchForConfirmation(document, onForm, onConfirmed);
   return onConfirmed;
 }
 
@@ -61,9 +61,19 @@ describe('watchForConfirmation', () => {
     expect(onConfirmed).not.toHaveBeenCalled();
   });
 
-  it('takes the form being gone for good, with no form in its place', async () => {
+  it.each([
+    ['a page of questions', '<label><input type="radio" name="q" />Yes</label>'],
+    ['a review page', '<h1>Review</h1><button type="submit">Submit application</button>'],
+    ['the list of jobs', '<a href="#backend">Backend Engineer</a>'],
+  ])('does not take the form giving way to %s', async (_name, html) => {
     const onConfirmed = watch();
-    await show('<p>See you soon.</p>');
+    await show(html);
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('reads a message whose HTML is wrapped across lines', async () => {
+    const onConfirmed = watch();
+    await show('<p>Thank you for\n      applying to Acme</p>', 500);
     expect(onConfirmed).toHaveBeenCalledTimes(1);
   });
 
@@ -82,13 +92,13 @@ describe('watchForConfirmation', () => {
 
   it('confirms on a page that opened after the submission only by its words', async () => {
     document.body.innerHTML = '<p>Home</p>';
-    const quiet = watch([]);
+    const quiet = watch(false);
     await show('<p>Our jobs</p>');
     expect(quiet).not.toHaveBeenCalled();
     stop();
 
     document.body.innerHTML = '<h1>Thank you for applying</h1>';
-    const onConfirmed = watch([]);
+    const onConfirmed = watch(false);
     expect(onConfirmed).toHaveBeenCalledTimes(1);
   });
 

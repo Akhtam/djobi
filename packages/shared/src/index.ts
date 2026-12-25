@@ -11,6 +11,7 @@
  * - `bulletProvenance.ts` — which Profile bullet each Tailored Resume bullet likely came from.
  * - `httpUrl.ts` / `jobKey.ts` — posting URL validity and identity.
  * - `screeningAnswers.ts` / `preparedAnswers.ts` — facts a Profile answers without a model.
+ * - `appliedAt.ts` — when the candidate applied, from the Stage History.
  * - `duplicateGuard.ts` — the fail-open Duplicate Guard lookup.
  * - `applicationPayload.ts` — building a saved Application's payload.
  *
@@ -37,5 +38,6 @@ export * from './jobKey.js';
 export * from './screeningAnswers.js';
 export * from './preparedAnswers.js';
 export * from './failureMessage.js';
+export * from './appliedAt.js';
 export * from './duplicateGuard.js';
 export * from './applicationPayload.js';

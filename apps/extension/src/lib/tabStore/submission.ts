@@ -21,15 +21,28 @@ export function subscribePendingSubmission(tabId: number, onChange: () => void):
 /**
  * `answers` with what was on the page laid over them. A blank is not laid over: the page can't tell
  * "cleared" from "could not be read".
+ *
+ * Two questions may share a label, so field id and label decide together. The label alone counts
+ * only when one answer that no other field claims has it; anything less certain is recorded as its
+ * own answer.
  */
 function withSubmitted(
   answers: QuestionAnswer[],
   submitted: readonly SubmittedAnswer[],
 ): QuestionAnswer[] {
   const merged = [...answers];
-  for (const { fieldId, question, answer } of submitted) {
-    if (!answer.trim()) continue;
-    const index = merged.findIndex((existing) => labelsMatch(existing.question, question));
+  const given = submitted.filter(({ answer }) => answer.trim());
+  const exact = given.map(({ fieldId, question }) =>
+    answers.findIndex(
+      (existing) => existing.fieldId === fieldId && labelsMatch(existing.question, question),
+    ),
+  );
+  for (const [position, { fieldId, question, answer }] of given.entries()) {
+    const byLabel = answers.flatMap((existing, index) =>
+      !exact.includes(index) && labelsMatch(existing.question, question) ? [index] : [],
+    );
+    const index =
+      exact[position] !== -1 ? exact[position]! : byLabel.length === 1 ? byLabel[0]! : -1;
     const existing = merged[index];
     if (!existing) merged.push({ fieldId, question, answer, sourceStoryIds: [] });
     else if (!labelsMatch(existing.answer, answer)) merged[index] = { ...existing, answer };

@@ -351,13 +351,15 @@ async function waitForChoice(
     const menu = settledMenu(doc, trigger);
     sameLooks = menu !== undefined && menu === lastMenu ? sameLooks + 1 : 0;
     lastMenu = menu;
-    if (sameLooks >= SETTLED_LOOKS) return { match: null, settled: true };
+    const settled = sameLooks >= SETTLED_LOOKS;
+    // An empty search result may still be replaced by the network's answer, so it gets the full wait.
+    if (settled && !isSearchable(trigger)) return { match: null, settled };
 
     // A searchable field may be waiting on the network with nothing to show for it yet, so only one
     // that a press alone should have opened is given up on early. The retry tries the keyboard.
     const unresponsive = mode === 'first' && !isSearchable(trigger) && look >= UNOPENED_LOOKS;
     if (look >= allowed || (unresponsive && !hasOpened(doc, trigger)))
-      return { match: null, settled: false };
+      return { match: null, settled };
 
     if (mode === 'retry') budget.looks--;
     await new Promise((resolve) => setTimeout(resolve, options.optionWaitIntervalMs));
