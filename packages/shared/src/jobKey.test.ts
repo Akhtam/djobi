@@ -82,4 +82,76 @@ describe('jobKeyForUrl', () => {
       ),
     ).toBe(false);
   });
+
+  const workday = 'https://acme.wd5.myworkdayjobs.com';
+  const posting = `${workday}/en-US/Careers/job/Berlin/Engineer_R123`;
+
+  it.each([
+    ['a Workday manual application', posting, `${posting}/apply/applyManually`],
+    ['a Workday resume autofill', posting, `${posting}/apply/autofillWithResume`],
+    ['a Workday repeat application', posting, `${posting}/apply/useMyLastApplication`],
+    ['a Workday link without its language', posting, `${workday}/Careers/job/Berlin/Engineer_R123`],
+    [
+      "Greenhouse's two board hosts",
+      'https://boards.greenhouse.io/acme/jobs/42',
+      'https://job-boards.greenhouse.io/acme/jobs/42',
+    ],
+    [
+      "Greenhouse's EU hosts",
+      'https://boards.eu.greenhouse.io/acme/jobs/42',
+      'https://job-boards.eu.greenhouse.io/acme/jobs/42',
+    ],
+    [
+      'an embedded Greenhouse form',
+      'https://boards.greenhouse.io/acme/jobs/42',
+      'https://boards.greenhouse.io/embed/job_app?for=acme&token=42',
+    ],
+    [
+      'a gh_jid that repeats the path',
+      'https://job-boards.greenhouse.io/acme/jobs/42',
+      'https://job-boards.greenhouse.io/acme/jobs/42?gh_jid=42',
+    ],
+    [
+      'where the link was found',
+      'https://careers.example.com/jobs/42',
+      'https://careers.example.com/jobs/42?ref=linkedin&fbclid=abc123&gclid=x9',
+    ],
+  ])('treats %s as the same job', (_label, first, second) => {
+    expect(isSameJobUrl(first, second)).toBe(true);
+  });
+
+  it.each([
+    [
+      'two Workday requisitions',
+      `${workday}/en-US/Careers/job/Berlin/Engineer_R123`,
+      `${workday}/en-US/Careers/job/Berlin/Engineer_R124`,
+    ],
+    [
+      'two Workday sites of one company',
+      `${workday}/en-US/Careers/job/Berlin/Engineer_R123`,
+      `${workday}/en-US/Interns/job/Berlin/Engineer_R123`,
+    ],
+    [
+      'a gh_jid that is the only thing naming the job',
+      'https://example.com/careers?gh_jid=42',
+      'https://example.com/careers?gh_jid=43',
+    ],
+    [
+      'a ref that is a job number',
+      'https://example.com/apply-here?ref=ENG-12',
+      'https://example.com/apply-here?ref=ENG-13',
+    ],
+    [
+      'two embedded Greenhouse forms',
+      'https://boards.greenhouse.io/embed/job_app?for=acme&token=42',
+      'https://boards.greenhouse.io/embed/job_app?for=acme&token=43',
+    ],
+    [
+      'a language-like path outside Workday',
+      'https://example.com/en-US/jobs/1',
+      'https://example.com/de-DE/jobs/1',
+    ],
+  ])('keeps apart %s', (_label, first, second) => {
+    expect(isSameJobUrl(first, second)).toBe(false);
+  });
 });

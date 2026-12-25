@@ -120,6 +120,40 @@ describe('requirementEvidence', () => {
     });
   });
 
+  it.each([
+    ['Proficiency in Go', 'Go'],
+    ['Go', 'Go'],
+    ['Experience with C#', 'C#'],
+    ['Strong knowledge of C++', 'C++'],
+    ['Working knowledge of R', 'R'],
+  ])('finds a short skill name: %s', (text, skill) => {
+    const bullet = `Wrote the billing service in ${skill}`;
+    const [fromBullet] = evidence(resume({ workExperience: [role([bullet])] }), [
+      requirement({ text }),
+    ]);
+    const [fromSkill] = evidence(resume({ skills: [skill] }), [requirement({ text })]);
+
+    expect(fromBullet).toMatchObject({ verdict: 'direct-evidence', evidence: bullet });
+    expect(fromSkill).toMatchObject({ verdict: 'skill-only', evidence: skill });
+  });
+
+  it.each([
+    ['Proficiency in Go', 'Helped two teams go live on time'],
+    ['Proficiency in Go', 'Led the Go-to-market launch'],
+    ['Experience with C', 'Wrote the scheduler in C++ and C#'],
+    ['Working knowledge of R', 'Ran the R&D budget'],
+  ])('does not mistake another word for a short skill: %s', (text, bullet) => {
+    const [entry] = evidence(resume({ workExperience: [role([bullet])] }), [requirement({ text })]);
+    expect(entry.verdict).toBe('unsupported');
+  });
+
+  it('ignores how a requirement words the level of skill', () => {
+    const [entry] = evidence(resume({ workExperience: [role(['Built the dashboard in React'])] }), [
+      requirement({ text: 'Proficiency in React' }),
+    ]);
+    expect(entry.verdict).toBe('direct-evidence');
+  });
+
   it('orders by importance band, most decisive first', () => {
     const requirements = [
       requirement({ text: 'low-signal one', importance: 'low-signal' }),

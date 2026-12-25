@@ -8,7 +8,7 @@
  * - Years are summed over the Profile's dated roles without deduping overlaps. An unparsable date
  *   yields `needs-confirmation`, never "not enough years".
  */
-import { containsAsWords, normalizeLabel } from './labelMatching.js';
+import { isShortSkill, mentionsSkill } from './labelMatching.js';
 import { IMPORTANCE_BANDS } from './schemas.js';
 import type {
   JobInfo,
@@ -44,7 +44,7 @@ export interface RequirementEvidence {
 
 /**
  * Requirement phrasing with no domain signal, so "5+ years of experience building systems" and
- * "experience building systems" score alike. Separate from `labelMatching.ts`'s question stopwords.
+ * "experience building systems" score alike, and "proficiency in React" asks only about React. Separate from `labelMatching.ts`'s question stopwords.
  */
 const STOPWORDS = new Set([
   'a',
@@ -55,32 +55,48 @@ const STOPWORDS = new Set([
   'at',
   'be',
   'building',
+  'deep',
   'experience',
+  'expertise',
+  'familiar',
+  'familiarity',
   'for',
   'have',
   'in',
   'is',
+  'knowledge',
   'of',
   'on',
   'or',
+  'proficiency',
+  'proficient',
+  'skills',
+  'solid',
   'strong',
   'the',
   'to',
+  'understanding',
   'with',
   'working',
   'year',
   'years',
 ]);
 
-/** The requirement's content words — lowercased, deduped, stopwords and short tokens dropped. */
+/** Phrases whose pieces would read as the skills Go and R. */
+const NOT_SKILLS = /\bgo-to-market\b|\br&d\b/gi;
+
+/**
+ * The requirement's content words, deduped. Stopwords, bare numbers and short words are dropped —
+ * except short skill names, which keep their spelling because {@link mentionsSkill} matches on it.
+ */
 function contentTerms(text: string): string[] {
-  return Array.from(
-    new Set(
-      normalizeLabel(text)
-        .split(/[^a-z0-9+]+/)
-        .filter((word) => word.length >= 3 && !STOPWORDS.has(word)),
-    ),
-  );
+  const terms = new Set<string>();
+  for (const word of text.replace(NOT_SKILLS, ' ').match(/[A-Za-z0-9+#]+/g) ?? []) {
+    const lower = word.toLowerCase();
+    if (isShortSkill(word)) terms.add(word);
+    else if (word.length >= 3 && !/^\d+\+?$/.test(word) && !STOPWORDS.has(lower)) terms.add(lower);
+  }
+  return [...terms];
 }
 
 /** Share of `terms` that must appear in a candidate list to call it confidently evidenced. */
@@ -88,7 +104,7 @@ const DIRECT_EVIDENCE_RATIO = 0.6;
 
 function findMatch(candidates: string[], terms: string[]): string | null {
   for (const term of terms) {
-    const match = candidates.find((candidate) => containsAsWords(normalizeLabel(candidate), term));
+    const match = candidates.find((candidate) => mentionsSkill(candidate, term));
     if (match) return match;
   }
   return null;
@@ -97,7 +113,7 @@ function findMatch(candidates: string[], terms: string[]): string | null {
 function hitRatio(terms: string[], candidates: string[]): number {
   if (terms.length === 0) return 0;
   const hits = terms.filter((term) =>
-    candidates.some((candidate) => containsAsWords(normalizeLabel(candidate), term)),
+    candidates.some((candidate) => mentionsSkill(candidate, term)),
   );
   return hits.length / terms.length;
 }
