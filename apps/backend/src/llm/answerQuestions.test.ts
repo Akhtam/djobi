@@ -85,6 +85,21 @@ describe('answerQuestions', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
+  it('never drafts a screening question the candidate has not answered', async () => {
+    respondPerQuestion([
+      { fieldId: 'f1', answer: 'No' } as never,
+      { fieldId: 'f2', answer: 'I like it' } as never,
+    ]);
+
+    const answers = await answerQuestions(profile, jobInfo, [
+      { fieldId: 'f1', question: 'Have you ever been convicted of a felony?' },
+      { fieldId: 'f2', question: 'Why do you want to work at Acme?' },
+    ]);
+
+    expect(answers.map((answer) => answer.fieldId)).toEqual(['f2']);
+    expect(mockDoGenerate).toHaveBeenCalledTimes(1);
+  });
+
   it('returns an empty array without calling the model when there are no questions', async () => {
     const result = await answerQuestions(profile, jobInfo, []);
 
@@ -239,13 +254,13 @@ describe('answerQuestions', () => {
         sourceStoryIds: ['story-migration-deadline'],
       },
       { fieldId: 'f2', question: 'Why this company?', answer: 'Because of the mission.' },
-      { fieldId: 'f3', question: 'Notice period?', answer: 'Four weeks.' },
+      { fieldId: 'f3', question: 'What are you working on now?', answer: 'A billing service.' },
     ]);
 
     const result = await answerQuestions(profile, jobInfo, [
       { fieldId: 'f1', question: 'Tell us about a time you led under pressure.' },
       { fieldId: 'f2', question: 'Why this company?' },
-      { fieldId: 'f3', question: 'Notice period?' },
+      { fieldId: 'f3', question: 'What are you working on now?' },
     ]);
 
     expect(result).toHaveLength(3);
@@ -299,8 +314,8 @@ describe('answerQuestions', () => {
       objectGeneration({
         answers: [
           {
-            fieldId: 'field-auth',
-            question: 'Are you authorized to work in the US?',
+            fieldId: 'field-used',
+            question: 'Have you used our product before?',
             answer: 'Yes',
             sourceStoryIds: [],
           },
@@ -310,8 +325,8 @@ describe('answerQuestions', () => {
 
     await answerQuestions(profile, jobInfo, [
       {
-        fieldId: 'field-auth',
-        question: 'Are you authorized to work in the US?',
+        fieldId: 'field-used',
+        question: 'Have you used our product before?',
         options: ['Yes', 'No'],
       },
     ]);
@@ -326,8 +341,8 @@ describe('answerQuestions', () => {
       objectGeneration({
         answers: [
           {
-            fieldId: 'field-auth',
-            question: 'Are you authorized to work in the US?',
+            fieldId: 'field-used',
+            question: 'Have you used our product before?',
             answer: ' yes ',
             sourceStoryIds: [],
           },
@@ -337,16 +352,16 @@ describe('answerQuestions', () => {
 
     const result = await answerQuestions(profile, jobInfo, [
       {
-        fieldId: 'field-auth',
-        question: 'Are you authorized to work in the US?',
+        fieldId: 'field-used',
+        question: 'Have you used our product before?',
         options: ['Yes', 'No'],
       },
     ]);
 
     expect(result).toEqual([
       {
-        fieldId: 'field-auth',
-        question: 'Are you authorized to work in the US?',
+        fieldId: 'field-used',
+        question: 'Have you used our product before?',
         answer: 'Yes',
         sourceStoryIds: [],
       },

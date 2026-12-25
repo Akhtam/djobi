@@ -198,13 +198,33 @@ describe('splitPreparedQuestions', () => {
     ]);
   });
 
-  it('sends every question to the model when the profile predates prepared answers', () => {
-    const { resolved, forModel } = splitPreparedQuestions({} as never, [
-      { fieldId: 'f1', question: 'Will you require sponsorship?', options: ['Yes', 'No'] },
-    ]);
+  it('leaves a screening question with no stored answer to the candidate, never to the model', () => {
+    const disability = { fieldId: 'f1', question: 'Do you identify as having a disability?' };
+    const { resolved, forModel, forCandidate } = splitPreparedQuestions(profile, [disability]);
 
     expect(resolved).toEqual([]);
-    expect(forModel).toHaveLength(1);
+    expect(forModel).toEqual([]);
+    expect(forCandidate).toEqual([disability]);
+  });
+
+  it('does the same for a profile that predates prepared answers', () => {
+    const { forModel, forCandidate } = splitPreparedQuestions({} as never, [
+      { fieldId: 'f1', question: 'Will you require sponsorship?', options: ['Yes', 'No'] },
+      { fieldId: 'f2', question: 'Why do you want to work at Acme?' },
+    ]);
+
+    expect(forModel.map((question) => question.fieldId)).toEqual(['f2']);
+    expect(forCandidate.map((question) => question.fieldId)).toEqual(['f1']);
+  });
+
+  it('treats a stored answer of only spaces as no answer', () => {
+    const { resolved, forCandidate } = splitPreparedQuestions(
+      { screeningAnswers: { work_authorization: '  ' } },
+      [{ fieldId: 'f1', question: 'Are you legally authorized to work in the US?' }],
+    );
+
+    expect(resolved).toEqual([]);
+    expect(forCandidate).toHaveLength(1);
   });
 
   it('leaves an unprepared question to the model with no knownAnswer attached', () => {

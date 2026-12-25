@@ -201,7 +201,8 @@ Return exactly one answer, with fieldId copied from the question.`;
  *
  * One model call per question, run concurrently, so latency is the longest answer rather than the
  * sum (stories are picked per question, so nothing is lost). Questions with a `knownAnswer` are
- * resolved locally by `matchKnownAnswer` and never sent.
+ * resolved locally by `matchKnownAnswer` and never sent. Neither is a screening question without one:
+ * clients already hold those back, but a guessed legal declaration is refused here too.
  *
  * @param profile - The Profile projection used for answers, including `stories`.
  * @param jobInfo - The job being applied to.
@@ -218,7 +219,9 @@ export async function answerQuestions(
 ): Promise<QuestionAnswer[]> {
   if (questions.length === 0) return [];
 
-  const toDraft = questions.filter((question) => !question.knownAnswer);
+  const toDraft = questions.filter(
+    (question) => !question.knownAnswer && !matchScreeningTopic(question.question),
+  );
   if (toDraft.length === 0) return reconcileAnswers([], questions, profile);
 
   // The grounding projection, enforced rather than assumed — see `tailorResume.ts` for why a type

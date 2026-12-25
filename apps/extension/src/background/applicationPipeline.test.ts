@@ -549,10 +549,10 @@ describe('runAnalysis', () => {
     stubChrome();
     const deps = makeDeps();
     const comboboxField: DetectedField = {
-      id: 'f-auth',
-      label: 'Are you authorized to work in the US?',
+      id: 'f-used',
+      label: 'Have you used our product before?',
       inputType: 'combobox',
-      selector: '#auth-field',
+      selector: '#used-field',
       category: 'question',
       required: true,
       elementRole: 'combobox',
@@ -572,8 +572,8 @@ describe('runAnalysis', () => {
       profile,
       [
         {
-          fieldId: 'f-auth',
-          question: 'Are you authorized to work in the US?',
+          fieldId: 'f-used',
+          question: 'Have you used our product before?',
           options: ['Yes', 'No'],
         },
       ],

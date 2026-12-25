@@ -5,7 +5,9 @@
  * - **Known but unmapped** — the fact is known but no option clearly names it (stored "No" vs.
  *   "I do not require sponsorship…"); sent to the model with the fact as `knownAnswer`, to map the
  *   wording, not decide it.
- * - **Unknown** — drafted by the model.
+ * - **Screening, unanswered** — a {@link matchScreeningTopic} question the Profile has no answer to.
+ *   Left for the candidate: a guess at e.g. work authorization is a false legal statement.
+ * - **Unknown** — anything else; the model may draft it.
  *
  * Shared: the extension splits questions; the backend puts `knownAnswer` into the prompt.
  */
@@ -20,7 +22,7 @@ import type { PendingQuestion, QuestionForModel } from './wire.js';
 
 /**
  * The prepared-answer half of a {@link Profile}. Both fields are optional and tolerated missing
- * (older rows, stale panels): no prepared answers just means every question goes to the model.
+ * (older rows, stale panels), which reads as nothing being stored.
  */
 export interface PreparedAnswerSource {
   screeningAnswers?: Partial<Record<string, string>>;
@@ -38,6 +40,8 @@ export interface ResolvedQuestion extends PendingQuestion {
 export interface SplitQuestions {
   resolved: ResolvedQuestion[];
   forModel: QuestionForModel[];
+  /** Screening questions with no stored answer. Only the candidate may answer these. */
+  forCandidate: PendingQuestion[];
 }
 
 /**
@@ -53,7 +57,7 @@ export function preparedAnswerFor(
 ): string | undefined {
   const topic = matchScreeningTopic(question);
   const fromTopic = topic ? profile.screeningAnswers?.[topic] : undefined;
-  if (fromTopic) return fromTopic;
+  if (fromTopic?.trim()) return fromTopic;
 
   const customAnswers = profile.customAnswers ?? [];
   const questionOf = (stored: CustomAnswer): string => stored.question;
@@ -64,7 +68,7 @@ export function preparedAnswerFor(
 }
 
 /**
- * Splits questions into Profile-answered and model-drafted. A question with options is resolved
+ * Splits questions by who may answer them. A question with options is resolved
  * only if the stored answer names exactly one option.
  */
 export function splitPreparedQuestions(
@@ -73,12 +77,14 @@ export function splitPreparedQuestions(
 ): SplitQuestions {
   const resolved: ResolvedQuestion[] = [];
   const forModel: QuestionForModel[] = [];
+  const forCandidate: PendingQuestion[] = [];
 
   for (const question of questions) {
     const prepared = preparedAnswerFor(profile, question.question);
 
     if (prepared === undefined) {
-      forModel.push(question);
+      if (matchScreeningTopic(question.question)) forCandidate.push(question);
+      else forModel.push(question);
       continue;
     }
 
@@ -92,5 +98,5 @@ export function splitPreparedQuestions(
     else forModel.push({ ...question, knownAnswer: prepared });
   }
 
-  return { resolved, forModel };
+  return { resolved, forModel, forCandidate };
 }
