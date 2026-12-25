@@ -7,6 +7,7 @@ import { createApp } from './app.js';
 import { fakeAuth, fakeUnauthenticated } from './authMiddleware.js';
 import { inMemoryApplicationStore, type ApplicationStore } from './db/applicationStore.js';
 import { BOOTSTRAP_USER_ID } from './db/bootstrapUser.js';
+import { extractPdfText } from './pdf/extractPdfText.js';
 import { inMemoryProfileStore, type ProfileStore } from './db/profileStore.js';
 
 export interface TestApp {
@@ -42,7 +43,12 @@ export function createTestApp(seed: TestAppSeed = {}): TestApp {
       : fakeAuth(seed.authenticatedAs ?? BOOTSTRAP_USER_ID);
 
   return {
-    app: createApp({ applicationStore, profileStore, requireAuth }),
+    app: createApp({
+      applicationStore,
+      profileStore,
+      requireAuth,
+      extractUploadText: extractPdfText,
+    }),
     applicationStore,
     profileStore,
   };

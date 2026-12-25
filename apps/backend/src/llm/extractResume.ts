@@ -1,5 +1,9 @@
 import { ExtractedProfileSchema, type ExtractedProfile } from '@djobi/shared';
-import { extractPdfText } from '../pdf/extractPdfText.js';
+import {
+  PdfReaderBusyError,
+  PdfTooComplexError,
+  type ExtractPdfText,
+} from '../pdf/extractPdfText.js';
 import { sanitizeXmlContent } from './promptContext.js';
 import { callStructured } from './structuredCall.js';
 
@@ -19,17 +23,22 @@ export class NoResumeTextError extends Error {
  * it goes through `sanitizeXmlContent` before reaching the model. Multi-column and table layouts
  * may extract imperfectly; the candidate reviews the draft before saving.
  *
+ * @param extractText Reads the PDF; injected because the bounded reader needs Node.
  * @throws {NoResumeTextError} If the PDF has no extractable text.
+ * @throws {PdfTooComplexError | PdfReaderBusyError} If the reader refused it.
  * @throws If the model returns no valid object.
  */
 export async function extractResume(
   pdfBytes: Uint8Array,
+  extractText: ExtractPdfText,
   signal?: AbortSignal,
 ): Promise<ExtractedProfile> {
   let text: string;
   try {
-    text = await extractPdfText(pdfBytes);
-  } catch {
+    text = await extractText(pdfBytes, signal);
+  } catch (error) {
+    if (error instanceof PdfTooComplexError || error instanceof PdfReaderBusyError) throw error;
+    signal?.throwIfAborted();
     // Not really a PDF: same remedy as an image-only one, so the same error.
     throw new NoResumeTextError();
   }

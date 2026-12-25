@@ -14,6 +14,23 @@ export class RequestValidationError extends Error {
   }
 }
 
+const MAX_REPORTED_ISSUES = 5;
+const MAX_ISSUE_LENGTH = 300;
+
+/**
+ * A short account of why a value was refused. zod reports one issue per bad element, so its own
+ * message can be a hundred times the size of the request that caused it.
+ */
+function describeIssues({ issues }: z.core.$ZodError): string {
+  const described = issues.slice(0, MAX_REPORTED_ISSUES).map(({ path, message }) => {
+    const line = path.length > 0 ? `${path.map(String).join('.')}: ${message}` : message;
+    return line.length > MAX_ISSUE_LENGTH ? `${line.slice(0, MAX_ISSUE_LENGTH)}…` : line;
+  });
+  const omitted = issues.length - described.length;
+  if (omitted > 0) described.push(`and ${omitted} more`);
+  return `Invalid request: ${described.join('; ')}`;
+}
+
 /**
  * The body parsed and validated against `schema`. Throws {@link RequestValidationError} rather than
  * returning a result, so a handler can't forget to branch.
@@ -28,7 +45,7 @@ export async function parseBody<T extends z.ZodType>(c: Context, schema: T): Pro
 
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
-    throw new RequestValidationError(parsed.error.message);
+    throw new RequestValidationError(describeIssues(parsed.error));
   }
 
   return parsed.data;
@@ -58,7 +75,7 @@ export function queryParams<T extends z.ZodType, E extends Env = Env>(
   return async (c, next) => {
     const parsed = schema.safeParse(c.req.query());
     if (!parsed.success) {
-      throw new RequestValidationError(parsed.error.message);
+      throw new RequestValidationError(describeIssues(parsed.error));
     }
     c.req.addValidatedData('query', parsed.data as object);
     await next();
@@ -72,7 +89,7 @@ export function pathParams<T extends z.ZodType, E extends Env = Env>(
   return async (c, next) => {
     const parsed = schema.safeParse(c.req.param());
     if (!parsed.success) {
-      throw new RequestValidationError(parsed.error.message);
+      throw new RequestValidationError(describeIssues(parsed.error));
     }
     c.req.addValidatedData('param', parsed.data as object);
     await next();

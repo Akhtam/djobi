@@ -210,7 +210,7 @@ a time with `DELETE …/notes/:noteId`.
 
 ## `src/app.ts` / `src/index.ts`
 
-`app.ts` exports `createApp(deps)`, which takes the stores and `requireAuth` as dependencies so tests
+`app.ts` exports `createApp(deps)`, which takes the stores, `requireAuth` and the upload reader as dependencies so tests
 drive it with `app.request(...)` over in-memory stores (`testApp.ts`) — no port, no database, no
 `.env`. Middleware order matters because Hono runs handlers in registration order:
 
@@ -219,13 +219,15 @@ drive it with `app.request(...)` over in-memory stores (`testApp.ts`) — no por
 2. **CSRF guard**: every `POST`/`PATCH`/`PUT`/`DELETE` must be `application/json` (or multipart with
    the non-simple `x-djobi-upload` header), else **415**. CORS alone only blocks cross-origin
    _reads_; forcing a preflight is what blocks cross-origin _writes_.
-3. `GET /healthz` and `/api/auth/*` (Better Auth), both public.
-4. **`requireAuth`**: accepts the dashboard's `httpOnly` cookie or the extension's bearer token and
+3. **Body limit**: 1 MiB, else **413**. It runs before the public auth routes. Only the resume upload is
+   exempt; its own 5 MiB limit runs after `requireAuth`.
+4. `GET /healthz` and `/api/auth/*` (Better Auth), both public.
+5. **`requireAuth`**: accepts the dashboard's `httpOnly` cookie or the extension's bearer token and
    sets `c.get('userId')`; everything after it — including LLM routes — needs a session.
 
 `onError` is the one place a throw becomes a response (see the table above). `index.ts` loads `.env`,
-wraps `app` in a logging `Hono` instance (a logger added after the routes would never run), and
-binds `$HOST` (default `127.0.0.1`; Docker Compose sets `0.0.0.0`) on `$PORT` (default 5391).
+wraps `app` in a `Hono` instance that logs and records the caller's address for the sign-in rate limit
+(`clientAddress.ts`; middleware added after the routes would never run), and binds `$HOST` (default `127.0.0.1`; Docker Compose sets `0.0.0.0`) on `$PORT` (default 5391).
 
 ## Debugging
 
@@ -320,7 +322,7 @@ Changing a model is an edit to `ROUTES` only; slugs are checked at request time 
 - **`answerChat.ts`** — one Ask-tab turn, grounded like `answerQuestions`. The Profile, job and
   question live in the scaffold turn, never in a candidate-editable message. A cold turn must return
   an answer (a `requires` check, retried once).
-- **`extractResume.ts`** — resume PDF text (via `pdf/extractPdfText.ts`) → a draft Profile. Never
+- **`extractResume.ts`** — resume PDF text (via the injected reader) → a draft Profile. Never
   fills `stories`, `screeningAnswers` or `customAnswers`. No extractable text → `NoResumeTextError`
   (a 400).
 
@@ -332,6 +334,10 @@ Tailored Resume. It **fits one page** by walking `DENSITY_STEPS` (leading and wh
 font size); if even the tightest step spills, it returns two pages rather than dropping content.
 Page size (A4/Letter) and the `Role:` prefix are Profile preferences. Values are sourced in
 `docs/resume-design-conventions.md`.
+
+`extractUploadText.ts` reads uploaded PDFs on a worker thread it can kill, with limits on time, memory,
+text length and how many run at once, because a small PDF can inflate to gigabytes. It needs Node, so
+only `index.ts` names it.
 
 `preflightResume.ts` parses every render back and rejects it if content was lost or reordered. Two
 layout rules exist for it: words are never hyphenated, and letter-spacing uses the `Tc` operator so
@@ -351,7 +357,7 @@ use `testApp.ts`. `renderResume.test.ts` renders real PDFs and reads them back w
 
 Required: `DATABASE_URL`, `OPENROUTER_API_KEY`, `BETTER_AUTH_SECRET` (auth throws on first use if
 unset). Optional: `PORT` (5391), `HOST` (`127.0.0.1`), `BETTER_AUTH_URL`, `PUBLIC_ORIGINS`,
-`NODE_ENV`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`.
+`TRUSTED_PROXIES`, `NODE_ENV`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`.
 
 `pnpm --filter backend build` emits a plain-Node server to `dist/`; `pnpm --filter backend test` runs
 this package's tests.

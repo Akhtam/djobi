@@ -45,6 +45,9 @@ deployed origin (`VITE_BACKEND_ORIGIN`).
 - **No runtime WebAssembly, `fs` or `createRequire` in the PDF path.** `@react-pdf/renderer` failed under
   workerd on all three. `renderResume.ts` uses `@libpdf/core` with inlined fonts instead, and both it and
   `unpdf` have been run under workerd.
+- **Supply what `index.ts` takes from Node.** Read uploads without `worker_threads`
+  (`pdf/extractUploadText.ts` bounds their time and memory), and overwrite `X-Forwarded-For` with
+  `CF-Connecting-IP`, or callers can choose the address the sign-in rate limit sees.
 - **Bundle size:** about 1.9 MB gzipped, against limits of 3 MB (free) and 10 MB (paid).
 - **Only `wrangler dev` proves compatibility.** Node offers APIs that workerd rejects. Run it on the
   machine that installed `node_modules`: `workerd` is a per-platform binary.

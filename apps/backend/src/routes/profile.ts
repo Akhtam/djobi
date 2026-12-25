@@ -1,10 +1,18 @@
-import { ProfileSchema } from '@djobi/shared';
+import { ProfileSchema, type BackendErrorBody } from '@djobi/shared';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AuthEnv } from '../authMiddleware.js';
 import type { ProfileStore } from '../db/profileStore.js';
 import { extractResume, NoResumeTextError } from '../llm/extractResume.js';
+import {
+  PdfReaderBusyError,
+  PdfTooComplexError,
+  type ExtractPdfText,
+} from '../pdf/extractPdfText.js';
 import { jsonBody, RequestValidationError } from '../requestBody.js';
+
+/** Exempt from `app.ts`'s general body limit; the route applies its own. */
+export const RESUME_UPLOAD_PATH = '/profile/extract-resume';
 
 /**
  * Upload cap. Hono's multipart parser has no limit, so `bodyLimit` enforces it — including by
@@ -14,10 +22,13 @@ const MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 /**
  * `GET`/`POST /profile` read and save the current user's Profile; `POST /profile/extract-resume`
- * parses an uploaded resume PDF into a draft for review. `store` is injected; `userId` comes from
- * `requireAuth`.
+ * parses an uploaded resume PDF into a draft for review. `store` and `extractUploadText` are
+ * injected; `userId` comes from `requireAuth`.
  */
-export function profileRoute(store: ProfileStore): Hono<AuthEnv> {
+export function profileRoute(
+  store: ProfileStore,
+  extractUploadText: ExtractPdfText,
+): Hono<AuthEnv> {
   const route = new Hono<AuthEnv>();
 
   route.get('/profile', async (c) => {
@@ -32,7 +43,7 @@ export function profileRoute(store: ProfileStore): Hono<AuthEnv> {
 
   /** Never saves: the candidate reviews the draft, and `POST /profile` is the only save path. */
   route.post(
-    '/profile/extract-resume',
+    RESUME_UPLOAD_PATH,
     bodyLimit({
       maxSize: MAX_RESUME_UPLOAD_BYTES,
       onError: () => {
@@ -65,13 +76,16 @@ export function profileRoute(store: ProfileStore): Hono<AuthEnv> {
       const pdfBytes = new Uint8Array(await file.arrayBuffer());
 
       try {
-        const extracted = await extractResume(pdfBytes, c.req.raw.signal);
+        const extracted = await extractResume(pdfBytes, extractUploadText, c.req.raw.signal);
         return c.json(extracted);
       } catch (error) {
-        // No extractable text: rejected like any other unusable upload, so the candidate can fall
-        // back to manual entry.
-        if (error instanceof NoResumeTextError) {
+        // Rejected like any other unusable upload, so the candidate can fall back to manual entry.
+        if (error instanceof NoResumeTextError || error instanceof PdfTooComplexError) {
           throw new RequestValidationError(error.message);
+        }
+        if (error instanceof PdfReaderBusyError) {
+          const body: BackendErrorBody = { error: error.message };
+          return c.json(body, 503);
         }
         throw error;
       }

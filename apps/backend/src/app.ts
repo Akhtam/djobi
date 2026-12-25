@@ -1,19 +1,27 @@
 import type { BackendErrorBody } from '@djobi/shared';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import type { ErrorHandler, MiddlewareHandler } from 'hono';
 import { auth } from './auth.js';
 import type { AuthEnv } from './authMiddleware.js';
 import { StructuredCallError } from './llm/structuredCall.js';
+import type { ExtractPdfText } from './pdf/extractPdfText.js';
 import { publicOrigins } from './publicOrigins.js';
 import { RequestValidationError } from './requestBody.js';
 import type { ApplicationStore } from './db/applicationStore.js';
 import type { ProfileStore } from './db/profileStore.js';
 import { applicationsRoute } from './routes/applications.js';
 import { llmRoutes } from './routes/llm.js';
-import { profileRoute } from './routes/profile.js';
+import { profileRoute, RESUME_UPLOAD_PATH } from './routes/profile.js';
 import { renderResumePdfRoute } from './routes/render-resume-pdf.js';
+
+/**
+ * Cap on every body except the resume upload, which has its own. Far above any real Profile or
+ * Application, and low enough that validating a hostile one stays cheap.
+ */
+const MAX_BODY_BYTES = 1024 * 1024;
 
 /**
  * What `createApp` can't construct itself; `index.ts` supplies the real ones. `requireAuth` is
@@ -24,6 +32,8 @@ export interface AppDependencies {
   applicationStore: ApplicationStore;
   profileStore: ProfileStore;
   requireAuth: MiddlewareHandler<AuthEnv>;
+  /** Reads an uploaded, untrusted PDF. The real one must bound time and memory. */
+  extractUploadText: ExtractPdfText;
 }
 
 /**
@@ -133,6 +143,21 @@ export function createApp(deps: AppDependencies): Hono<AuthEnv> {
     return next();
   });
 
+  /**
+   * Before the auth routes, which read their body without a session. The upload is exempt by path,
+   * not content type, which any caller could claim; its own limit runs after `requireAuth`.
+   */
+  const limitBody = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => {
+      const body: BackendErrorBody = {
+        error: `Request body exceeds the ${MAX_BODY_BYTES}-byte limit.`,
+      };
+      return c.json(body, 413);
+    },
+  });
+  app.use('*', (c, next) => (c.req.path === RESUME_UPLOAD_PATH ? next() : limitBody(c, next)));
+
   // Unlike the middleware above, registration order doesn't matter for these two: Hono calls
   // `onError`/`notFound` on a throw or an unmatched route regardless of where they're registered.
   app.onError(handleError);
@@ -162,7 +187,7 @@ export function createApp(deps: AppDependencies): Hono<AuthEnv> {
   app.use('*', deps.requireAuth);
 
   app.route('/', llmRoutes);
-  app.route('/', profileRoute(deps.profileStore));
+  app.route('/', profileRoute(deps.profileStore, deps.extractUploadText));
   app.route('/', renderResumePdfRoute);
   app.route('/', applicationsRoute(deps.applicationStore));
 
