@@ -214,7 +214,13 @@ describe('detectedFields', () => {
 
   it('keeps an iframe form when only its host page changes route', async () => {
     // The iframe's own URL never moves, so nothing on its side would report the form again.
-    await recordReport(1, 4, [question()], undefined, 'https://careers.acme.com/jobs/1');
+    await recordReport(
+      1,
+      4,
+      [question()],
+      'https://jobs.lever.co/acme/1',
+      'https://careers.acme.com/jobs/1',
+    );
 
     await handleTabNavigation(1, 'https://careers.acme.com/jobs/1#apply');
 

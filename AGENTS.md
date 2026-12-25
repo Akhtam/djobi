@@ -36,8 +36,9 @@ them, so a running backend keeps serving the old schema.
   takes that branch.
 - **A fill counts only if the page still holds the value after a delay.** A controlled field can revert
   on its next render, so reading it back at once reports failures as successes.
-- **Commands to a page always carry a `frameId` when one is known.** Without it every frame answers, and
-  an ad or captcha frame can answer first with an empty result.
+- **Scan and Fill never go to a whole tab, and an embedded form from an unknown site isn't used until the
+  candidate allows it** (`lib/formFrames.ts`). Every frame runs the content script, so an ad could
+  otherwise pose as the form and collect the candidate's details.
 - **`review`, `fill-error`, `filled`, `save-error` and `saved` can all start a Fill** (`lib/run/status.ts`).
   Narrowing that to `review` breaks retries and re-fills.
 - **Notes are appended and deleted in one SQL statement.** Read-modify-write loses concurrent notes.

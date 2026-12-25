@@ -75,6 +75,29 @@ describe('AutofillTab', () => {
     expect(callsOfType(sendMessage, 'START_ANALYSIS')).toHaveLength(0);
   });
 
+  it('asks before using a form another site embeds, and offers to fill it once allowed', async () => {
+    await stubChrome({ tabUrl: 'https://careers.acme.com/1', profile, jobPageData: null });
+    render(<AutofillHarness />);
+    await screen.findByText('No form detected yet');
+
+    await act(() =>
+      reportDetectedPage(
+        1,
+        5,
+        jobPageData,
+        'https://careers.acme.com/1',
+        'https://forms.example.net/apply',
+      ),
+    );
+    const allow = await screen.findByRole('button', { name: 'Allow forms.example.net' });
+    expect(screen.queryByRole('button', { name: /quick fill/i })).not.toBeInTheDocument();
+
+    fireEvent.click(allow);
+
+    expect(await screen.findByRole('button', { name: /quick fill/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Allow/ })).not.toBeInTheDocument();
+  });
+
   it('scrapes into the editable textarea without starting Analysis automatically', async () => {
     const { sendMessage } = await stubChrome({
       tabUrl: 'https://jobs.ashbyhq.com/acme/job-id',

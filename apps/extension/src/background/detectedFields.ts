@@ -92,7 +92,7 @@ async function storeAndEnrich(
   url: string | undefined,
   pageUrl: string | undefined,
 ): Promise<void> {
-  const revision = await reportDetectedPage(tabId, frameId, { fields }, pageUrl);
+  const revision = await reportDetectedPage(tabId, frameId, { fields }, pageUrl, url);
   if (!url) return;
 
   const enriched = await enrichWithApiOracle(url, fields);

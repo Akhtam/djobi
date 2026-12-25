@@ -13,6 +13,8 @@ import {
   type ScrapedJobDescription,
 } from './messages';
 import { autofillSource } from './fieldDisposition';
+import { isTrustedFrame } from './formFrames';
+import { getApprovedOrigins } from './tabStore/detectedPage';
 import type {
   FillFormCommandMessage,
   ScanPageCommandMessage,
@@ -36,18 +38,22 @@ export interface FillPageCommand {
   resume?: { name: string; type: string; bytes: ArrayBuffer } | undefined;
 }
 
+/** A live form, and the frame to fill it in. */
+export type ScannedPage = JobPageData & { frameId?: number | undefined };
+
 /** The tab-facing half of the Application Pipeline's outside world. */
 export interface PageClient {
   /**
    * Fills the form, resolving with the page's account of what landed — or `null` when no frame
-   * answered, which doesn't mean nothing was filled. Pass `frameId` when known (see {@link ask}).
+   * answered, which doesn't mean nothing was filled. Without a `frameId` it goes to the main frame,
+   * never to all of them. Rejects, having sent nothing, if the frame may no longer be filled.
    */
   fill(tabId: number, command: FillPageCommand, frameId?: number): Promise<FillFormResult | null>;
   /**
-   * Re-scans the tab's live form, or resolves `null` when no frame answers (no content script, no
-   * form).
+   * Re-scans the form in `frameId`, or without one the fullest form among the frames djobi may fill.
+   * Resolves `null` when none answers (no content script, no form).
    */
-  scan(tabId: number, frameId?: number): Promise<JobPageData | null>;
+  scan(tabId: number, frameId?: number): Promise<ScannedPage | null>;
   /** Reads every addressable frame and returns the strongest posting found across them. */
   readPosting(tabId: number): Promise<PostingReadOutcome>;
 }
@@ -76,11 +82,17 @@ type FrameResponse<Value> =
   | { status: 'invalid'; frameId?: number | undefined; error: PageResponseError }
   | { status: 'valid'; frameId?: number | undefined; value: Value };
 
+/** A frame, and the document it held when it was looked up. */
+interface FrameTarget {
+  frameId: number;
+  documentId?: string | undefined;
+}
+
 function sendToPage<Schema extends ZodType>(
   tabId: number,
   message: ResponseCommand,
   schema: Schema,
-  frameId?: number,
+  { frameId, documentId }: FrameTarget,
 ): Promise<FrameResponse<ZodTypeOf<Schema>>> {
   return new Promise((resolve) => {
     const handle = (response?: unknown): void => {
@@ -105,25 +117,19 @@ function sendToPage<Schema extends ZodType>(
       resolve({ status: 'valid', frameId, value: parsed.data as ZodTypeOf<Schema> });
     };
 
-    if (frameId === undefined) chrome.tabs.sendMessage(tabId, message, handle);
-    else chrome.tabs.sendMessage(tabId, message, { frameId }, handle);
+    // By document where it's known: a frame can navigate elsewhere between lookup and delivery.
+    chrome.tabs.sendMessage(tabId, message, documentId ? { documentId } : { frameId }, handle);
   });
 }
 
-/**
- * Sends one command to a tab and resolves with its reply, or `null` if no frame answered. Reading
- * `chrome.runtime.lastError` marks it handled.
- *
- * **Pass `frameId` when known.** Without it every frame receives the message and the first reply
- * wins — often an invisible third-party iframe answering empty before the form's frame finishes.
- */
+/** Sends one command to one frame and resolves with its reply, or `null` if it didn't answer. */
 function ask<Schema extends ZodType>(
   tabId: number,
   message: FillFormCommandMessage | ScanPageCommandMessage,
   schema: Schema,
-  frameId?: number,
+  target: FrameTarget,
 ): Promise<ZodTypeOf<Schema> | null> {
-  return sendToPage(tabId, message, schema, frameId).then((response) => {
+  return sendToPage(tabId, message, schema, target).then((response) => {
     if (response.status === 'invalid') throw response.error;
     return response.status === 'valid' ? response.value : null;
   });
@@ -137,17 +143,34 @@ export function notifyPage(tabId: number, message: ShowSavedToastCommandMessage)
   chrome.tabs.sendMessage(tabId, message, () => void chrome.runtime.lastError);
 }
 
-function frameIdsForTab(tabId: number): Promise<number[]> {
+type TabFrame = Pick<
+  chrome.webNavigation.GetAllFrameResultDetails,
+  'frameId' | 'documentId' | 'url'
+>;
+
+/** The tab's live frames, or `null` when Chrome can't list them. */
+function framesInTab(tabId: number): Promise<TabFrame[] | null> {
   return new Promise((resolve) => {
     chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
       const error = chrome.runtime.lastError;
-      if (error || !frames?.length) {
-        resolve([0]);
-        return;
-      }
-      resolve([...new Set(frames.map((frame) => frame.frameId))]);
+      resolve(error || !frames?.length ? null : frames);
     });
   });
+}
+
+async function frameIdsForTab(tabId: number): Promise<number[]> {
+  const frames = (await framesInTab(tabId)) ?? [{ frameId: 0 }];
+  return [...new Set(frames.map((frame) => frame.frameId))];
+}
+
+/** The frames that may see the candidate's details, judged by the URLs they hold right now. */
+async function fillableFrames(tabId: number): Promise<FrameTarget[]> {
+  const [frames, approved] = await Promise.all([framesInTab(tabId), getApprovedOrigins(tabId)]);
+  if (!frames) return [{ frameId: 0 }];
+  const pageUrl = frames.find((frame) => frame.frameId === 0)?.url;
+  return frames.filter(
+    (frame) => frame.frameId === 0 || isTrustedFrame(frame.url, pageUrl, approved),
+  );
 }
 
 /**
@@ -161,7 +184,7 @@ async function scrapeFrames(tabId: number, frameIds: number[]): Promise<ScrapeSw
   const message: ScrapeJobDescriptionCommandMessage = { type: 'SCRAPE_JOB_DESCRIPTION' };
   const results = await Promise.all(
     frameIds.map((frameId) =>
-      sendToPage(tabId, message, ScrapeJobDescriptionResponseSchema, frameId),
+      sendToPage(tabId, message, ScrapeJobDescriptionResponseSchema, { frameId }),
     ),
   );
   const candidates = results
@@ -215,7 +238,10 @@ function delay(milliseconds: number): Promise<void> {
 
 /** The production adapter: the tab's own content script. */
 export const chromePageClient: PageClient = {
-  async fill(tabId, command, frameId) {
+  async fill(tabId, command, frameId = 0) {
+    const target = (await fillableFrames(tabId)).find((frame) => frame.frameId === frameId);
+    if (!target) throw new Error('The form is no longer in a frame djobi may fill.');
+
     const message: FillFormCommandMessage = {
       type: 'FILL_FORM',
       runId: command.runId,
@@ -229,7 +255,7 @@ export const chromePageClient: PageClient = {
         bytes: Array.from(new Uint8Array(command.resume.bytes)),
       },
     };
-    const result = await ask(tabId, message, FillFormResultSchema, frameId);
+    const result = await ask(tabId, message, FillFormResultSchema, target);
     if (!result) return null;
 
     const requestedFieldIds = new Set(Object.keys(command.values));
@@ -249,9 +275,26 @@ export const chromePageClient: PageClient = {
     return result;
   },
 
-  scan(tabId, frameId) {
+  async scan(tabId, frameId) {
     const message: ScanPageCommandMessage = { type: 'SCAN_PAGE' };
-    return ask(tabId, message, JobPageDataSchema, frameId);
+    const targets = (await fillableFrames(tabId)).filter(
+      (frame) => frameId === undefined || frame.frameId === frameId,
+    );
+    const replies = await Promise.allSettled(
+      targets.map(async (target) => {
+        const data = await ask(tabId, message, JobPageDataSchema, target);
+        return data && { ...data, frameId: target.frameId };
+      }),
+    );
+
+    const [fullest] = replies
+      .flatMap((reply) => (reply.status === 'fulfilled' && reply.value ? [reply.value] : []))
+      .sort((first, second) => second.fields.length - first.fields.length);
+    if (fullest) return fullest;
+
+    const failed = replies.find((reply) => reply.status === 'rejected');
+    if (failed) throw failed.reason;
+    return null;
   },
 
   async readPosting(tabId) {

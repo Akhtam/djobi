@@ -83,6 +83,8 @@ const answers: QuestionAnswer[] = [
 ];
 
 const pdfBytes = new Uint8Array([37, 80, 68, 70]);
+/** An embedded form djobi may fill. */
+const ATS_FRAME_URL = 'https://job-boards.greenhouse.io/embed/job_app?for=acme';
 
 /**
  * The shared in-memory `chrome.storage.session`, plus the `chrome.tabs` the real adapter uses.
@@ -92,10 +94,7 @@ const pdfBytes = new Uint8Array([37, 80, 68, 70]);
  * invokes the callback with no argument and sets `runtime.lastError`).
  */
 function stubChrome(scanReply?: JobPageData) {
-  // The callback is the *last* argument, not the third: `chrome.tabs.sendMessage` takes an optional
-  // options bag before it, and `lib/pageClient.ts` supplies `{ frameId }` whenever the frame
-  // holding the form is known. A stub hard-coded to the three-argument shape never invokes the
-  // callback in that case, so every command hangs unanswered.
+  // The callback is the last argument: an options bag naming the frame may come before it.
   const tabsSendMessage = vi.fn(
     (
       _tabId: number,
@@ -118,6 +117,10 @@ function stubChrome(scanReply?: JobPageData) {
   vi.stubGlobal('chrome', {
     storage: fakeSessionStorage(),
     tabs: { sendMessage: tabsSendMessage },
+    webNavigation: {
+      getAllFrames: (_details: unknown, callback: (frames: unknown[]) => void) =>
+        callback([{ frameId: 0, url: JOB_URL }]),
+    },
     runtime: { lastError: undefined },
   });
 
@@ -994,7 +997,7 @@ describe('runFill', () => {
     // `getDetectedFrame` picks by field count, and the Fill Step has to address *that* frame — a
     // broadcast is answered by whichever frame is quickest, which is never the one doing the work.
     await reportDetectedPage(7, 0, { fields: [resumeField] });
-    await reportDetectedPage(7, 4, { fields: [emailField, questionField] });
+    await reportDetectedPage(7, 4, { fields: [emailField, questionField] }, JOB_URL, ATS_FRAME_URL);
     await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
     const deps = makeDeps();
 
@@ -1004,12 +1007,12 @@ describe('runFill', () => {
     expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), 4);
   });
 
-  it('falls back to a broadcast scan and fill when navigation destroyed the stored frame', async () => {
+  it('fills the frame a wider scan finds when navigation destroyed the stored one', async () => {
     stubChrome();
-    await reportDetectedPage(7, 4, { fields: [emailField, questionField] });
+    await reportDetectedPage(7, 4, { fields: [emailField, questionField] }, JOB_URL, ATS_FRAME_URL);
     await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
     const scan = vi.fn((_tabId: number, frameId?: number) =>
-      Promise.resolve(frameId === 4 ? null : { fields: [emailField] }),
+      Promise.resolve(frameId === 4 ? null : { fields: [emailField], frameId: 9 }),
     );
     const deps = makeDeps({ scan });
 
@@ -1021,20 +1024,22 @@ describe('runFill', () => {
     expect(deps.page.fill).toHaveBeenCalledWith(
       7,
       expect.objectContaining({ fields: [emailField] }),
-      undefined,
+      9,
     );
   });
 
-  it('broadcasts when no frame ever reported, since there is no frame to address', async () => {
+  it('fills the frame the scan found when none ever reported', async () => {
     stubChrome();
     // The pasted-job-description path: analyzed before any form rendered, so nothing was reported.
     await prepareRun(7, JOB_URL, profile, 'Senior Engineer at Acme...', makeDeps());
-    const deps = makeDeps({ scan: vi.fn().mockResolvedValue({ fields: [emailField] }) });
+    const deps = makeDeps({
+      scan: vi.fn().mockResolvedValue({ fields: [emailField], frameId: 3 }),
+    });
 
     await runFill(7, profile, deps);
 
-    expect(deps.page.scan).toHaveBeenCalledWith(7, undefined);
-    expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), undefined);
+    expect(deps.page.scan).toHaveBeenCalledWith(7);
+    expect(deps.page.fill).toHaveBeenCalledWith(7, expect.anything(), 3);
   });
 
   it('checkpoints the re-scanned fields onto the run, so the panel reports what was actually filled', async () => {
@@ -1746,6 +1751,7 @@ describe('the backend adapter', () => {
           bytes: [37, 80, 68, 70],
         },
       },
+      { frameId: 0 },
       expect.any(Function),
     );
     expect(fetch).not.toHaveBeenCalledWith(

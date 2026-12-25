@@ -168,18 +168,20 @@ export function answersFromProfile(profile: Profile, fields: DetectedField[]): Q
 }
 
 /**
- * The form as the page holds it now, from the frame that reported it. If navigation destroyed that
- * frame, only this read-only scan is retried as a broadcast — never the fill itself, since clicks
- * and uploads aren't idempotent. `scanned` is `null` when nothing answers.
+ * The form as the page holds it now, from the frame that reported it. If that frame is gone or none
+ * reported, every frame djobi may fill is scanned. Only the scan is retried, never the fill itself,
+ * since clicks and uploads aren't idempotent. `scanned` is `null` when nothing answers.
  */
 export async function scanForm(
   tabId: number,
   deps: PipelineDeps,
 ): Promise<{ frameId: number | undefined; scanned: DetectedField[] | null }> {
-  const frameId = (await deps.detection.frameForFill(tabId))?.frameId;
-  const scan = await deps.page.scan(tabId, frameId);
-  if (scan || frameId === undefined) return { frameId, scanned: scan?.fields ?? null };
-  return { frameId: undefined, scanned: (await deps.page.scan(tabId))?.fields ?? null };
+  const known = (await deps.detection.frameForFill(tabId))?.frameId;
+  const scan = known === undefined ? null : await deps.page.scan(tabId, known);
+  if (scan) return { frameId: known, scanned: scan.fields };
+
+  const found = await deps.page.scan(tabId);
+  return { frameId: found?.frameId, scanned: found?.fields ?? null };
 }
 
 /**

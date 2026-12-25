@@ -32,6 +32,14 @@ export interface DetectedFrame {
    * the form still belongs to the job being shown. Absent on entries from older builds.
    */
   pageUrl?: string | undefined;
+  /** The reporting document's own URL, which decides whether it may be filled (`formFrames.ts`). */
+  url?: string | undefined;
+}
+
+/** An embedded form's site the candidate allowed djobi to fill, for the job at `pageUrl`. */
+export interface ApprovedOrigin {
+  origin: string;
+  pageUrl?: string | undefined;
 }
 
 /** A submission nothing has confirmed yet. Behaviour: `tabStore/submission.ts`. */
@@ -57,6 +65,8 @@ interface TabState {
   jobContext: JobContext | null;
   run: PipelineRunState | null;
   submission: PendingSubmission | null;
+  /** Absent until the candidate approves one. */
+  approvedOrigins?: ApprovedOrigin[] | undefined;
 }
 
 type StoredPipelineFailure = { step: RunStep; kind?: unknown; message?: unknown };
@@ -158,8 +168,14 @@ export async function read(tabId: number): Promise<TabState> {
 
 /** Stores a tab's entry; one with nothing left in it is removed rather than kept empty. */
 export async function write(tabId: number, state: TabState): Promise<void> {
-  const { run, jobContext, submission, frames } = state;
-  if (!run && !jobContext && !submission && Object.keys(frames).length === 0) {
+  const { run, jobContext, submission, frames, approvedOrigins } = state;
+  if (
+    !run &&
+    !jobContext &&
+    !submission &&
+    !approvedOrigins?.length &&
+    Object.keys(frames).length === 0
+  ) {
     await chrome.storage.session.remove(storageKey(tabId));
     return;
   }
@@ -217,6 +233,7 @@ function pageStateOf(state: TabState | undefined): object {
     frames: state?.frames ?? {},
     jobContext: state?.jobContext ?? null,
     submission: state?.submission ?? null,
+    approvedOrigins: state?.approvedOrigins ?? [],
   };
 }
 

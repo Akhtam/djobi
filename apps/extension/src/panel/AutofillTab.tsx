@@ -33,6 +33,7 @@ import { getDetectedPage, subscribeDetectedPage } from '../lib/tabStore/detected
 import { type PipelineStatus } from '../lib/run';
 import { DescriptionEditor } from './DescriptionEditor';
 import { FitReport } from './FitReport';
+import { FormOriginBanner } from './FormOriginBanner';
 import { QuestionCards, type QuestionActions } from './QuestionCards';
 import { questionPresentation } from './questionPresentation';
 import { QuickFill } from './QuickFill';
@@ -233,6 +234,7 @@ export function AutofillTab({
     <>
       <div className="panel-body" hidden={hidden}>
         {tabId !== null && <SubmissionBanner tabId={tabId} />}
+        {tabId !== null && <FormOriginBanner key={`${tabId}:${changeToken}`} tabId={tabId} />}
 
         {status === 'ready' && (
           <div className="review">

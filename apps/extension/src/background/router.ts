@@ -1,6 +1,7 @@
 import { withWorkerKeptAlive } from '../lib/keepAlive';
 import type { ClaimResult, TypedMessage } from '../lib/messages';
 import type { RunStep } from '../lib/run';
+import { approveFormOrigin } from '../lib/tabStore/detectedPage';
 import { setJobContext } from '../lib/tabStore/jobContext';
 import { applyPanelEdit } from '../lib/tabStore/pipelineRun';
 import { recordReport } from './detectedFields';
@@ -91,6 +92,9 @@ export async function handleTypedMessage(
 
     case 'QUICK_FILL':
       return withWorkerKeptAlive(() => runQuickFill(message.tabId, message.profile, deps));
+
+    case 'APPROVE_FORM_ORIGIN':
+      return approveFormOrigin(message.tabId, message.origin);
 
     case 'UPDATE_RUN': {
       // The run domain's call, made inside the same lock as the write — see `applyPanelEdit`'s own

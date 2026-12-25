@@ -28,12 +28,17 @@ export async function handleTabNavigation(tabId: number, nextUrl: string): Promi
         : null;
     const run = state.run && isSameJobUrl(state.run.tabUrl, nextUrl) ? state.run : null;
 
+    const approvedOrigins = state.approvedOrigins?.filter(({ pageUrl }) =>
+      isSameJobUrl(pageUrl, nextUrl),
+    );
+
     // Most navigations are in tabs djobi holds nothing for; don't write a record for each.
     const unchanged =
       Object.keys(frames).length === Object.keys(state.frames).length &&
+      approvedOrigins?.length === state.approvedOrigins?.length &&
       jobContext === state.jobContext &&
       run === state.run;
-    if (!unchanged) await write(tabId, { ...state, frames, jobContext, run });
+    if (!unchanged) await write(tabId, { ...state, frames, jobContext, run, approvedOrigins });
   });
 }
 

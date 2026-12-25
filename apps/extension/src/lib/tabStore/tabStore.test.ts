@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChrome } from '../fakeChrome';
-import { enrichDetectedFields, getDetectedPage, reportDetectedPage } from './detectedPage';
+import {
+  approveFormOrigin,
+  enrichDetectedFields,
+  getBlockedFormOrigin,
+  getDetectedFrame,
+  getDetectedPage,
+  reportDetectedPage,
+} from './detectedPage';
 import { getJobContext, setJobContext } from './jobContext';
 import {
   clearTabState,
@@ -23,6 +30,10 @@ import { seedLegacyTabState } from './testing';
 import { pipelineRunFixture } from '../testFixtures';
 
 const run = pipelineRunFixture();
+
+const PAGE = 'https://careers.acme.com/jobs/1';
+const ATS_FRAME = 'https://job-boards.greenhouse.io/embed/job_app?for=acme';
+const OTHER_SITE = 'https://ads.example.net';
 
 function textField(id: string) {
   return {
@@ -71,9 +82,13 @@ describe('tabStore', () => {
 
       // Host page (main frame) sees one stray input; the embedded ATS iframe holds the real form.
       await reportDetectedPage(1, 0, { fields: [textField('stray')] });
-      await reportDetectedPage(1, 4, {
-        fields: [textField('first_name'), textField('email'), textField('phone')],
-      });
+      await reportDetectedPage(
+        1,
+        4,
+        { fields: [textField('first_name'), textField('email'), textField('phone')] },
+        PAGE,
+        ATS_FRAME,
+      );
 
       // The iframe's three fields beat the host page's one stray input.
       expect((await getDetectedPage(1))?.fields).toHaveLength(3);
@@ -82,12 +97,59 @@ describe('tabStore', () => {
     it('keeps frames independent, so a later report from one frame does not erase another', async () => {
       stubChrome();
 
-      await reportDetectedPage(1, 4, {
-        fields: [textField('a'), textField('b')],
-      });
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, PAGE, ATS_FRAME);
       await reportDetectedPage(1, 0, { fields: [] });
 
       expect((await getDetectedPage(1))?.fields).toHaveLength(2);
+    });
+
+    describe('a form embedded from an unrelated site', () => {
+      const larger = { fields: [textField('a'), textField('b'), textField('c')] };
+      const reportForeignForm = () =>
+        reportDetectedPage(1, 5, larger, PAGE, `${OTHER_SITE}/form?x=1`);
+
+      it("never beats the page's own form, however many fields it has", async () => {
+        stubChrome();
+        await reportDetectedPage(1, 0, { fields: [textField('email')] }, PAGE, PAGE);
+        await reportForeignForm();
+
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 0 });
+        expect(await getBlockedFormOrigin(1)).toBeNull();
+      });
+
+      it('is offered for approval when it is the only form, and used only once approved', async () => {
+        stubChrome();
+        await reportForeignForm();
+        expect(await getDetectedFrame(1)).toBeNull();
+        expect(await getBlockedFormOrigin(1)).toBe(OTHER_SITE);
+
+        await approveFormOrigin(1, OTHER_SITE);
+
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 5 });
+        expect(await getBlockedFormOrigin(1)).toBeNull();
+      });
+
+      it('cannot be approved under an origin the page does not hold', async () => {
+        stubChrome();
+        await reportForeignForm();
+
+        await approveFormOrigin(1, 'https://elsewhere.example.net');
+
+        expect(await getDetectedFrame(1)).toBeNull();
+      });
+
+      it('keeps its approval across routes of the same job, and loses it on another job', async () => {
+        stubChrome();
+        await reportForeignForm();
+        await approveFormOrigin(1, OTHER_SITE);
+
+        await handleTabNavigation(1, `${PAGE}#apply`);
+        expect(await getDetectedFrame(1)).toMatchObject({ frameId: 5 });
+
+        await handleTabNavigation(1, 'https://careers.acme.com/jobs/2');
+        await reportDetectedPage(1, 5, larger, 'https://careers.acme.com/jobs/2', OTHER_SITE);
+        expect(await getDetectedFrame(1)).toBeNull();
+      });
     });
 
     it('applies an API-oracle enrichment to the frame it was fetched for', async () => {
@@ -628,7 +690,7 @@ describe('tabStore', () => {
     it('keeps a form already reported for the new job when the URL event arrives after it', async () => {
       stubChrome();
       await reportDetectedPage(1, 0, { fields: [textField('old'), textField('old-2')] }, JOB);
-      await reportDetectedPage(1, 4, { fields: [textField('new')] }, OTHER_JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('new')] }, OTHER_JOB, ATS_FRAME);
 
       await handleTabNavigation(1, OTHER_JOB);
 
@@ -666,7 +728,7 @@ describe('tabStore', () => {
       const { fireDocumentReplaced } = stubChrome();
       registerTabStateCleanup();
       await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
-      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB, ATS_FRAME);
       await setJobContext(1, JOB, 'Job one', 'scraped');
       await setPipelineRun(1, { ...run, tabUrl: JOB });
 
@@ -680,7 +742,7 @@ describe('tabStore', () => {
     it('drops only the iframe that was replaced', async () => {
       stubChrome();
       await reportDetectedPage(1, 0, { fields: [textField('host')] }, JOB);
-      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB);
+      await reportDetectedPage(1, 4, { fields: [textField('a'), textField('b')] }, JOB, ATS_FRAME);
 
       await handleDocumentReplaced(1, 4);
 

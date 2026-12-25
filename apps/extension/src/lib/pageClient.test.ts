@@ -1,5 +1,7 @@
 import type { DetectedField } from '@djobi/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeSessionStorage } from './fakeSessionStorage';
+import { approveFormOrigin, reportDetectedPage } from './tabStore/detectedPage';
 import type { ScrapeJobDescriptionResponse } from './messages';
 import { chromePageClient, PageResponseError } from './pageClient';
 
@@ -18,52 +20,69 @@ const resumeField: DetectedField = {
   elementRole: 'native',
 };
 
-/** Stubs `chrome.tabs.sendMessage`, replying with `reply` (or not at all when it's `undefined`). */
-function stubTabs(reply?: unknown) {
-  // The callback is the last argument, since an optional `{ frameId }` bag may sit before it.
-  const sendMessage = vi.fn((_tabId: number, _message: unknown, ...rest: unknown[]) => {
-    const callback = rest[rest.length - 1] as (response?: unknown) => void;
-    return callback(reply);
-  });
+const PAGE = 'https://careers.acme.com/jobs/1';
+const ATS_FRAME = { frameId: 3, documentId: 'ats', url: 'https://job-boards.greenhouse.io/acme' };
+const AD_FRAME = { frameId: 5, documentId: 'ad', url: 'https://ads.example.net/form' };
+
+/** A tab holding the page and `embedded` frames, each answering with `reply` (or not at all). */
+function stubTabs(
+  reply?: unknown,
+  embedded: { frameId: number; documentId: string; url: string }[] = [ATS_FRAME, AD_FRAME],
+) {
+  const frames = [{ frameId: 0, documentId: 'top', url: PAGE }, ...embedded];
+  const sendMessage = vi.fn(
+    (
+      _tabId: number,
+      _message: unknown,
+      { documentId }: { documentId: string },
+      callback: (response?: unknown) => void,
+    ) => callback(typeof reply === 'function' ? reply(documentId) : reply),
+  );
   const readLastError = vi.fn(() => undefined);
-  vi.stubGlobal('chrome', { tabs: { sendMessage }, runtime: {} });
+  vi.stubGlobal('chrome', {
+    storage: fakeSessionStorage(),
+    tabs: { sendMessage },
+    webNavigation: {
+      getAllFrames: (_details: unknown, callback: (result: typeof frames) => void) =>
+        callback(frames),
+    },
+    runtime: {},
+  });
   Object.defineProperty(chrome.runtime, 'lastError', { get: readLastError, configurable: true });
-  return { sendMessage, readLastError };
+  const documentsAsked = () => sendMessage.mock.calls.map(([, , { documentId }]) => documentId);
+  return { sendMessage, readLastError, documentsAsked };
 }
+
+const emailField: DetectedField = { ...resumeField, id: 'f-email', category: 'email' };
 
 describe('chromePageClient.scan', () => {
   beforeEach(() => vi.unstubAllGlobals());
 
-  it("resolves with the frame's reply", async () => {
-    const { sendMessage } = stubTabs({ fields: [resumeField] });
+  it('asks only the frame it was given', async () => {
+    const { documentsAsked } = stubTabs({ fields: [resumeField] });
 
-    await expect(chromePageClient.scan(7)).resolves.toEqual({ fields: [resumeField] });
-    expect(sendMessage).toHaveBeenCalledWith(7, { type: 'SCAN_PAGE' }, expect.any(Function));
+    await expect(chromePageClient.scan(7, 3)).resolves.toEqual({
+      fields: [resumeField],
+      frameId: 3,
+    });
+    expect(documentsAsked()).toEqual(['ats']);
   });
 
-  it('addresses the frame holding the form when one is known, instead of broadcasting to the tab', async () => {
-    // Without `{ frameId }` the runtime delivers to every frame and resolves with whichever answers
-    // first. The content script runs in all of them, third-party iframes included, so on a page
-    // carrying an invisible hCaptcha the wrong frame's empty answer wins the race.
-    const { sendMessage } = stubTabs({ fields: [resumeField] });
+  it('without a frame, takes the fullest form djobi may fill and never asks an unrelated site', async () => {
+    const { documentsAsked } = stubTabs((documentId: string) => ({
+      fields: documentId === 'ats' ? [resumeField, emailField] : [resumeField],
+    }));
 
-    await chromePageClient.scan(7, 3);
+    await expect(chromePageClient.scan(7)).resolves.toMatchObject({ frameId: 3 });
+    expect(documentsAsked()).toEqual(['top', 'ats']);
+  });
 
-    expect(sendMessage).toHaveBeenCalledWith(
-      7,
-      { type: 'SCAN_PAGE' },
-      { frameId: 3 },
-      expect.any(Function),
+  it('keeps a good reply when another frame sends a malformed one', async () => {
+    stubTabs((documentId: string) =>
+      documentId === 'ats' ? { fields: [emailField] } : { fields: 'not-an-array' },
     );
-  });
 
-  it('broadcasts when no frame has reported yet, since there is nobody to address', async () => {
-    const { sendMessage } = stubTabs({ fields: [resumeField] });
-
-    await chromePageClient.scan(7);
-
-    // Three arguments, not four — `{ frameId: undefined }` is not the same message to the runtime.
-    expect(sendMessage).toHaveBeenCalledWith(7, { type: 'SCAN_PAGE' }, expect.any(Function));
+    await expect(chromePageClient.scan(7)).resolves.toMatchObject({ frameId: 3 });
   });
 
   it('resolves null when no frame answers, rather than hanging or rejecting', async () => {
@@ -124,6 +143,7 @@ describe('chromePageClient.fill', () => {
           bytes: [37, 80, 68, 70],
         },
       },
+      { documentId: 'top' },
       expect.any(Function),
     );
   });
@@ -146,21 +166,46 @@ describe('chromePageClient.fill', () => {
         values: { 'f-email': 'jane@example.com' },
         resumeFile: undefined,
       },
+      { documentId: 'top' },
       expect.any(Function),
     );
   });
 
-  it('addresses the frame holding the form when one is known', async () => {
-    const { sendMessage } = stubTabs({ ok: true, filledFieldIds: [], resumeAttached: false });
+  it('addresses the document it checked, so a frame that navigates away never receives the fill', async () => {
+    const { documentsAsked } = stubTabs({ ok: true, filledFieldIds: [], resumeAttached: false });
 
     await chromePageClient.fill(7, { runId: 'run-1', fields: [], values: {} }, 3);
 
-    expect(sendMessage).toHaveBeenCalledWith(
-      7,
-      expect.objectContaining({ type: 'FILL_FORM' }),
-      { frameId: 3 },
-      expect.any(Function),
-    );
+    expect(documentsAsked()).toEqual(['ats']);
+  });
+
+  it('goes to the main frame alone when no frame is named', async () => {
+    const { documentsAsked } = stubTabs({ ok: true, filledFieldIds: [], resumeAttached: false });
+
+    await chromePageClient.fill(7, { runId: 'run-1', fields: [], values: {} });
+
+    expect(documentsAsked()).toEqual(['top']);
+  });
+
+  it('refuses a frame that now holds an unrelated site, sending it nothing', async () => {
+    const { sendMessage } = stubTabs({ ok: true, filledFieldIds: [], resumeAttached: false }, [
+      { ...AD_FRAME, frameId: 3 },
+    ]);
+
+    await expect(
+      chromePageClient.fill(7, { runId: 'run-1', fields: [], values: {} }, 3),
+    ).rejects.toThrow('no longer in a frame djobi may fill');
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('fills an unrelated site once the candidate has approved it', async () => {
+    const { documentsAsked } = stubTabs({ ok: true, filledFieldIds: [], resumeAttached: false });
+    await reportDetectedPage(7, 5, { fields: [emailField] }, PAGE, AD_FRAME.url);
+    await approveFormOrigin(7, new URL(AD_FRAME.url).origin);
+
+    await chromePageClient.fill(7, { runId: 'run-1', fields: [], values: {} }, 5);
+
+    expect(documentsAsked()).toEqual(['ad']);
   });
 
   it("resolves null when no frame answers — which the caller must not read as 'nothing was filled'", async () => {

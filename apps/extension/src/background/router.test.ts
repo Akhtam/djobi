@@ -107,10 +107,13 @@ describe('handleTypedMessage', () => {
       { ...hostField, id: 'b', selector: '#b' },
     ];
 
+    mockEnrichWithApiOracle.mockResolvedValue(formFields);
+
     // The iframe holding the real form reports first, then the host page reports its stray input.
     handleTypedMessage({ type: 'REPORT_JOB_PAGE', fields: formFields }, {
       tab: { id: 7 },
       frameId: 4,
+      url: 'https://job-boards.greenhouse.io/acme/jobs/8080711',
     } as chrome.runtime.MessageSender);
     handleTypedMessage({ type: 'REPORT_JOB_PAGE', fields: [hostField] }, {
       tab: { id: 7 },

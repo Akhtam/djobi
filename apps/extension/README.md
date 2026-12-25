@@ -141,6 +141,7 @@ response header.
 | `CANCEL_RUN`              | panel → worker   | ack                              | abort a run that isn't reviewable yet and restore the one it replaced                  |
 | `SAVE_FOR_LATER`          | panel → worker   | `{saved}`                        | `runSaveForLater`: record the job in the `saved` Stage                                 |
 | `QUICK_FILL`              | panel → worker   | `QuickFillResult`                | `runQuickFill`: fill from the Profile alone                                            |
+| `APPROVE_FORM_ORIGIN`     | panel → worker   | ack                              | let this tab's job be filled in a form another site embeds                             |
 | `START_FILL`              | panel → worker   | `ClaimResult`                    | `runFill` with `expectedRunId`                                                         |
 | `START_SAVE_APPLICATION`  | panel → worker   | `ClaimResult`                    | `runSaveApplication` with `expectedRunId` (cancellation: none)                         |
 | `UPDATE_RUN`              | panel → worker   | `{applied}`                      | `applyPanelEdit` under tab lock; saved → filled if changed                             |
@@ -152,6 +153,16 @@ response header.
 | `SCAN_PAGE` / `FILL_FORM` | worker → content | `JobPageData` / `FillFormResult` | fresh scan; write values, attach resume bytes                                          |
 | `SCRAPE_JOB_DESCRIPTION`  | panel → content  | `{candidate}` per frame          | best-scoring frame fills the editable JD field (fails closed)                          |
 | `SHOW_SAVED_TOAST`        | worker → content | —                                | best-effort on-page toast                                                              |
+
+### Which frame is filled
+
+The content script runs in every frame, so an advertisement can report something that looks like an
+application form. `lib/formFrames.ts` decides who may receive the candidate's details: the page itself,
+its own host and subdomains, and known applicant systems over https. Any other embedded form waits for
+the candidate to allow its site in the panel (`FormOriginBanner`), which lasts until the tab moves to
+another job. `pageClient.fill` checks the frame's live URL again and sends to that exact document, never
+to the whole tab. Within a frame, contact fields the candidate can't see are not reported
+(`content/visibility.ts`).
 
 ## Application Pipeline — run state machine
 

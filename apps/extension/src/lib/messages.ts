@@ -95,6 +95,14 @@ export const QuickFillResultSchema = z.discriminatedUnion('status', [
 ]);
 export type QuickFillResult = ZodTypeOf<typeof QuickFillResultSchema>;
 
+/** Panel -> background: the candidate lets djobi fill the form `origin` embeds in this page. */
+export const ApproveFormOriginMessageSchema = z.strictObject({
+  type: z.literal('APPROVE_FORM_ORIGIN'),
+  tabId: z.number().int().nonnegative(),
+  origin: z.string(),
+});
+export type ApproveFormOriginMessage = ZodTypeOf<typeof ApproveFormOriginMessageSchema>;
+
 /** Panel -> background: the candidate says whether the tab's pending submission went out. */
 export const ResolveSubmissionMessageSchema = z.strictObject({
   type: z.literal('RESOLVE_SUBMISSION'),
@@ -306,6 +314,7 @@ export const TypedMessageSchema = z.discriminatedUnion('type', [
   CancelRunMessageSchema,
   SaveForLaterMessageSchema,
   QuickFillMessageSchema,
+  ApproveFormOriginMessageSchema,
   ResolveSubmissionMessageSchema,
   StartFillMessageSchema,
   StartSaveApplicationMessageSchema,
