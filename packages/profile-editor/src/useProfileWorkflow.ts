@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isUnauthorized, userMessage } from '@djobi/http-client';
-import { EMPTY_PROFILE, parseProfile, type ExtractedProfile, type Profile } from '@djobi/shared';
+import { parseProfile, type ExtractedProfile, type Profile } from '@djobi/shared';
 import { addSkill } from './profileDraft.js';
 import { useProfileDraft, type ProfileDraft } from './useProfileDraft.js';
 
@@ -31,8 +31,9 @@ export function profileOutcomeMessage(outcome: ProfileSaveResult | ProfileUpload
 export interface ProfileWorkflow {
   draft: ProfileDraft;
   /**
-   * Why loading failed (the draft falls back to an empty Profile); cleared by a successful load or
-   * save.
+   * Why loading failed. While set, {@link save} does nothing — there may be a stored Profile this page
+   * has never seen, and saving would replace it — so pages show a retry in place of the form. Cleared
+   * by a successful {@link reload}.
    */
   loadError: unknown;
   saveResult: ProfileSaveResult | null;
@@ -49,8 +50,7 @@ export interface ProfileWorkflow {
 }
 
 /**
- * The Profile page workflow both editors share: first load with the empty fallback, resume upload,
- * save, and their results. A 401 from any of them goes to `onUnauthorized`; what that means — a
+ * The Profile page workflow both editors share: load, resume upload, save, and their results. A 401 from any of them goes to `onUnauthorized`; what that means — a
  * sign-in view or a redirect — is the app's.
  *
  * Reloads when `port` changes identity, so callers should memoize it.
@@ -72,22 +72,24 @@ export function useProfileWorkflow(
 
   useEffect(() => {
     let current = true;
-    port.loadProfile().then(
-      (loaded) => {
-        if (!current) return;
-        setLoadError(null);
-        load(parseProfile(loaded));
-      },
-      (error: unknown) => {
-        if (!current) return;
-        if (isUnauthorized(error)) {
-          onUnauthorizedRef.current();
-          return;
-        }
-        load(EMPTY_PROFILE);
-        setLoadError(error);
-      },
-    );
+    port
+      .loadProfile()
+      .then(parseProfile)
+      .then(
+        (loaded) => {
+          if (!current) return;
+          load(loaded);
+          setLoadError(null);
+        },
+        (error: unknown) => {
+          if (!current) return;
+          if (isUnauthorized(error)) {
+            onUnauthorizedRef.current();
+            return;
+          }
+          setLoadError(error);
+        },
+      );
     return () => {
       current = false;
     };
@@ -118,6 +120,7 @@ export function useProfileWorkflow(
   }
 
   async function save() {
+    if (loadError !== null) return;
     setSaveResult(null);
     const outcome = await draft.save((profile) => port.saveProfile(profile));
     if (outcome.kind === 'stale') return;
@@ -126,7 +129,6 @@ export function useProfileWorkflow(
       else setSaveResult({ kind: 'save-failed', error: outcome.error });
       return;
     }
-    setLoadError(null);
     setSaveResult({ kind: 'saved' });
   }
 

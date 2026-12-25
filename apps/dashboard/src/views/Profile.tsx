@@ -151,6 +151,20 @@ export function Profile({
       }
     : null;
 
+  // No form after a failed load: an empty one here could be saved over the stored Profile.
+  if (loadError !== null) {
+    return (
+      <div>
+        <p className="banner banner--error" role="alert">
+          Couldn’t load your profile. {userMessage(loadError)}
+        </p>
+        <button type="button" className="button" onClick={workflow.reload}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   if (!profile) {
     return <p className="empty-state">Loading profile…</p>;
   }
@@ -186,12 +200,6 @@ export function Profile({
           </p>
         </div>
       </header>
-
-      {loadError !== null ? (
-        <p className="banner banner--error" role="alert">
-          Couldn’t load your profile. {userMessage(loadError)}
-        </p>
-      ) : null}
 
       <section className="detail__panel">
         <PanelHead id={section.upload.anchor} legend={section.upload.title} />

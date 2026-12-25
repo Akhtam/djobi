@@ -58,11 +58,51 @@ describe('useProfileWorkflow load', () => {
     expect(result.current.draft.profile?.fullName).toBe(EMPTY_PROFILE.fullName);
   });
 
-  it('falls back to an empty profile and reports the error when loading fails', async () => {
+  it('offers no draft after a failed load, so saving cannot replace the stored profile', async () => {
     const failure = new Error('backend down');
-    const { result } = renderWorkflow(fakePort({ loadProfile: () => Promise.reject(failure) }));
+    const port = fakePort({ loadProfile: () => Promise.reject(failure) });
+    const { result } = renderWorkflow(port);
     await waitFor(() => expect(result.current.loadError).toBe(failure));
-    expect(result.current.draft.profile).toEqual(EMPTY_PROFILE);
+
+    expect(result.current.draft.profile).toBeNull();
+    await act(() => result.current.save());
+    await act(() => result.current.uploadResume(pdf()));
+    await act(() => result.current.save());
+    expect(port.saveProfile).not.toHaveBeenCalled();
+  });
+
+  // The options page reloads after a sign-in, which may be to a different account: the draft on
+  // screen must not be saved over a profile that could not be read.
+  it('refuses to save an earlier draft after a reload fails', async () => {
+    const port = fakePort();
+    const { result } = renderWorkflow(port);
+    await waitFor(() => expect(result.current.draft.profile).not.toBeNull());
+
+    vi.mocked(port.loadProfile).mockRejectedValueOnce(new Error('backend down'));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.loadError).not.toBeNull());
+    await act(() => result.current.save());
+    expect(port.saveProfile).not.toHaveBeenCalled();
+  });
+
+  it('can save again once a retry succeeds', async () => {
+    const port = fakePort();
+    vi.mocked(port.loadProfile).mockRejectedValueOnce(new Error('backend down'));
+    const { result } = renderWorkflow(port);
+    await waitFor(() => expect(result.current.loadError).not.toBeNull());
+
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.draft.profile?.fullName).toBe('Jane Doe'));
+    expect(result.current.loadError).toBeNull();
+    await act(() => result.current.save());
+    expect(result.current.saveResult).toEqual({ kind: 'saved' });
+  });
+
+  it('treats a stored profile it cannot read as a failed load, not as an empty one', async () => {
+    const unreadable = { ...stored, skills: 'TypeScript' } as unknown as Profile;
+    const { result } = renderWorkflow(fakePort({ loadProfile: async () => unreadable }));
+    await waitFor(() => expect(result.current.loadError).not.toBeNull());
+    expect(result.current.draft.profile).toBeNull();
   });
 
   it('reports a 401 to onUnauthorized without loading a draft', async () => {
@@ -107,14 +147,11 @@ describe('useProfileWorkflow load', () => {
 });
 
 describe('useProfileWorkflow save', () => {
-  it('reports a successful save and clears a load error', async () => {
-    const { result } = renderWorkflow(
-      fakePort({ loadProfile: () => Promise.reject(new Error('backend down')) }),
-    );
-    await waitFor(() => expect(result.current.loadError).not.toBeNull());
+  it('reports a successful save', async () => {
+    const { result } = renderWorkflow(fakePort());
+    await waitFor(() => expect(result.current.draft.profile).not.toBeNull());
     await act(() => result.current.save());
     expect(result.current.saveResult).toEqual({ kind: 'saved' });
-    expect(result.current.loadError).toBeNull();
   });
 
   it('keeps the draft and reports a failed save', async () => {

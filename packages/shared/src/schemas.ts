@@ -300,17 +300,16 @@ export const EMPTY_PROFILE: Profile = {
 /**
  * Completes a stored Profile against {@link EMPTY_PROFILE} and validates it, so rows saved before a
  * field existed don't crash forms that bind to it. `links` is merged key by key (a plain spread
- * would drop newer keys like `github`). Falls back to the empty Profile if it still doesn't parse.
+ * would drop newer keys like `github`). Nothing stored yet reads as the empty Profile; a stored value
+ * that still doesn't parse throws, because an empty form in its place would be saved over it.
  */
 export function parseProfile(value: unknown): Profile {
   const stored = (value ?? {}) as Partial<Profile>;
-  const parsed = ProfileSchema.safeParse({
+  return ProfileSchema.parse({
     ...EMPTY_PROFILE,
     ...stored,
     links: { ...EMPTY_PROFILE.links, ...stored.links },
   });
-
-  return parsed.success ? parsed.data : EMPTY_PROFILE;
 }
 
 /**

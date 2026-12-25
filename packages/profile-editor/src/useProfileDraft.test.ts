@@ -53,7 +53,7 @@ describe('useProfileDraft save', () => {
     const { result } = renderHook(() => useProfileDraft());
     act(() => result.current.load(withBlankStoryId));
     // What a backend actually returns: the normalized record, story id and all. A blank id here
-    // would fail `parseProfile`'s validation and come back as `EMPTY_PROFILE`.
+    // would fail `parseProfile`'s validation.
     const persisted: Profile = {
       ...withBlankStoryId,
       fullName: 'Jane Doe (saved)',

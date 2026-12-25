@@ -102,6 +102,8 @@ body {
 
 .page-loading {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
   align-items: center;
   justify-content: center;
   min-height: 100vh;

@@ -365,10 +365,12 @@ describe('parseProfile', () => {
   it.each([
     ['nothing stored yet', undefined],
     ['a null column', null],
-    ['a value that is not a Profile at all', { fullName: 42, skills: 'TypeScript' }],
   ])('falls back to an empty Profile for %s', (_label, stored) => {
-    // A blank form the candidate can fill in beats a page that won't load.
     expect(parseProfile(stored)).toEqual(EMPTY_PROFILE);
+  });
+
+  it('throws on a stored value it cannot read, so no empty form can be saved over it', () => {
+    expect(() => parseProfile({ fullName: 42, skills: 'TypeScript' })).toThrow();
   });
 });
 
